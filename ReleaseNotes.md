@@ -1,3 +1,17 @@
+## v1.0.1
+
+* **\[MDAPI-641]\[RUST]** `DXPublisher::publish_events` copies the strings of the events into reusable blocks
+  instead of allocating a C string for each of them, and reuses the buffers of its thread: a published event takes
+  less time.
+* **\[MDAPI-653]\[RUST]** `Tools NetTest` publishes and receives Quote events (`--event Quote`), and its consumer
+  can poll an event queue per instance instead of taking the events from a listener (`--delivery poll`): the
+  optional features `quote` and `delivery` of the NetTest specification. The summary names the delivery in
+  `config.delivery`.
+
+### For integrators
+
+* The API is the same as in 1.0.0. `dxfeed-graal-sys` stays `1.0.0+sdk.3.19.0` (dxFeed Graal Native SDK 3.19.0).
+
 ## v1.0.0
 
 * **\[MDAPI-619]\[RUST]** Release 1.0.0: `dxfeed-graal` and `dxfeed-graal-build` follow Semantic Versioning, as the
