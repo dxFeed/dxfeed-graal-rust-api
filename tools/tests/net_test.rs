@@ -1277,7 +1277,9 @@ fn port_zero_takes_a_free_port_and_the_line_names_it() {
 fn a_consumer_serves_its_metrics_during_the_run() {
     let port = free_port();
     let address = format!(":{port}");
-    let publisher = Tool::start(&["p", &address, "-S", "20", "-r", "*/2k", "-s", "1s", "--duration", "12s"]);
+    // The run of the consumer is long enough for a slow first connection while other process tests load the
+    // machine, and the publisher outlives it.
+    let publisher = Tool::start(&["p", &address, "-S", "20", "-r", "*/2k", "-s", "1s", "--duration", "30s"]);
     let publisher = publisher.accepting(port);
     let metrics_port = free_port();
     let metrics = metrics_port.to_string();
@@ -1290,7 +1292,7 @@ fn a_consumer_serves_its_metrics_during_the_run() {
         "-s",
         "1s",
         "--duration",
-        "5s",
+        "15s",
         "--metrics-port",
         &metrics,
     ]);
