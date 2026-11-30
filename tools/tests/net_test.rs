@@ -1173,13 +1173,29 @@ fn scrape(port: u16) -> String {
 
 /// Scrapes until the text satisfies the condition; the last text is the failure message.
 fn scrape_until(port: u16, condition: impl Fn(&str) -> bool) -> String {
+    try_scrape_until(port, condition).unwrap_or_else(|text| panic!("no such metrics in time:\n{text}"))
+}
+
+/// Scrapes until the text satisfies the condition, or until the deadline or the end of the server: then the last
+/// text that the server gave is the error.
+fn try_scrape_until(port: u16, condition: impl Fn(&str) -> bool) -> Result<String, String> {
     let deadline = Instant::now() + Duration::from_secs(40);
+    let mut last = String::new();
     loop {
         let text = scrape(port);
         if condition(&text) {
-            return text;
+            return Ok(text);
         }
-        assert!(Instant::now() < deadline, "no such metrics in time:\n{text}");
+        if text.is_empty() && !last.is_empty() {
+            // The server is gone with the run.
+            return Err(last);
+        }
+        if !text.is_empty() {
+            last = text;
+        }
+        if Instant::now() >= deadline {
+            return Err(last);
+        }
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -1298,10 +1314,17 @@ fn a_consumer_serves_its_metrics_during_the_run() {
     ]);
     let consumer = consumer.accepting(metrics_port);
     let labels = "tool=\"rust-api\",side=\"consumer\",name=\"NetTest\"";
-    let text = scrape_until(metrics_port, |text| {
+    let scraped = try_scrape_until(metrics_port, |text| {
         series_value(text, &format!("nettest_e2e_lag_seconds_count{{{labels}}} ")).is_some_and(|n| n > 0)
             && series_value(text, &format!("nettest_connections{{{labels},connection=\"1\"}} ")) == Some(1)
     });
+    let text = match scraped {
+        Ok(text) => text,
+        Err(text) => {
+            let (consumer, publisher) = (consumer.finish(), publisher.finish());
+            panic!("no such metrics in time:\n{text}\nconsumer: {consumer:#?}\npublisher: {publisher:#?}")
+        }
+    };
     assert!(
         text.contains(&format!("nettest_e2e_lag_seconds_bucket{{{labels},le=\"+Inf\"}} ")),
         "{text}"
