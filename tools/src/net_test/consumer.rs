@@ -1,16 +1,18 @@
 //! The consumer mode of NetTest (section "Consumer" of the specification): feed endpoints, each subscribed to its slice
-//! of the symbols, a listener that measures the e2e lag of every event, the check of the nanosecond part and the
-//! starvation watchdog that the main thread runs.
+//! of the symbols, a listener (or a thread that polls an event queue, `--delivery poll`) that measures the e2e lag of
+//! every event, the check of the nanosecond part and the starvation watchdog that the main thread runs.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use dxfeed_graal::event_queue::{EventQueue, PollResult};
 use dxfeed_graal::{DXEndpoint, DXFeedSubscription, Event, EventRef, EventType, Events};
 
-use super::cli::{EventKind, Options};
+use super::cli::{Delivery, EventKind, Options};
 use super::events::now_epoch_nanos;
 use super::exposition::LiveMetrics;
 use super::generator::Counters;
@@ -51,11 +53,45 @@ pub const LAG_BUCKET_BOUNDS_NANOS: [i64; 13] = [
     1_000_000_000,
 ];
 
-/// The e2e lag of an event in nanoseconds: `now` minus its time, which is packed with the sequence as the seconds in
-/// bits 32 to 63 and the milliseconds in bits 22 to 31, plus the nanosecond part. May be negative.
-pub fn event_lag_nanos(now_nanos: i64, packed_time: i64, nano_part: i32) -> i64 {
+/// The time of a Trade or a TimeAndSale in nanoseconds since the Unix epoch: its time packed with the sequence (the
+/// seconds in bits 32 to 63, the milliseconds in bits 22 to 31) plus the nanosecond part. The e2e lag of the event is
+/// `now` minus it, which may be negative.
+pub fn packed_time_nanos(packed_time: i64, nano_part: i32) -> i64 {
     let millis = (packed_time >> 32) * 1000 + ((packed_time >> 22) & 0x3FF);
-    now_nanos - (millis * 1_000_000 + i64::from(nano_part))
+    millis * 1_000_000 + i64::from(nano_part)
+}
+
+/// The time in nanoseconds since the Unix epoch and the nanosecond part of a received event of the kind; `None` for
+/// an event of another kind. The time of a Quote is the time of its last bid or ask change, as Java's `getTimeNanos`
+/// gives it.
+fn event_time(kind: EventKind, event: EventRef<'_>) -> Option<(i64, i32)> {
+    Some(match (kind, event) {
+        (EventKind::Trade, EventRef::Trade(trade)) => (
+            packed_time_nanos(trade.time_sequence(), trade.time_nano_part()),
+            trade.time_nano_part(),
+        ),
+        (EventKind::TimeAndSale, EventRef::TimeAndSale(sale)) => (
+            packed_time_nanos(sale.index(), sale.time_nano_part()),
+            sale.time_nano_part(),
+        ),
+        (EventKind::Quote, EventRef::Quote(quote)) => (quote.time_nanos(), quote.time_nano_part()),
+        _ => return None,
+    })
+}
+
+/// [`event_time`] of a polled event, which the poll returns as a copy.
+fn polled_event_time(kind: EventKind, event: &Event) -> Option<(i64, i32)> {
+    Some(match (kind, event) {
+        (EventKind::Trade, Event::Trade(trade)) => (
+            packed_time_nanos(trade.time_sequence, trade.time_nano_part),
+            trade.time_nano_part,
+        ),
+        (EventKind::TimeAndSale, Event::TimeAndSale(sale)) => {
+            (packed_time_nanos(sale.index, sale.time_nano_part), sale.time_nano_part)
+        }
+        (EventKind::Quote, Event::Quote(quote)) => (quote.time_nanos(), quote.time_nano_part),
+        _ => return None,
+    })
 }
 
 /// The bucket of a lag: the first bound that is not below it; a negative lag falls into the first bucket.
@@ -242,6 +278,8 @@ pub struct ConsumerShared {
     first_record_epoch_nanos: AtomicI64,
     /// The monotonic time of the last listener call with records, 0 before the first one.
     last_record_steady_nanos: AtomicI64,
+    /// The first failure of a polling thread (`--delivery poll`).
+    delivery_failure: Mutex<Option<String>>,
 }
 
 impl ConsumerShared {
@@ -254,7 +292,18 @@ impl ConsumerShared {
             nano: NanoCheck::new(nano_check),
             first_record_epoch_nanos: AtomicI64::new(0),
             last_record_steady_nanos: AtomicI64::new(0),
+            delivery_failure: Mutex::default(),
         }
+    }
+
+    /// Keeps the first failure of a polling thread and stops the run: the endpoint no longer takes its events.
+    fn delivery_failed(&self, message: String) {
+        lock_ignoring_poison(&self.delivery_failure).get_or_insert(message);
+        self.stop.request();
+    }
+
+    fn delivery_failure(&self) -> Option<String> {
+        lock_ignoring_poison(&self.delivery_failure).clone()
     }
 
     /// Counts the lags in `live`, which the metrics read, instead of in a fresh one.
@@ -294,11 +343,11 @@ impl ConsumerShared {
     }
 }
 
-/// An event of the listener reduced to what the consumer reads. The symbol is decoded on demand: it is needed only
-/// until the instance has seen all symbols of its slice.
+/// An event of the listener or of a poll reduced to what the consumer reads. The symbol is decoded on demand: it is
+/// needed only until the instance has seen all symbols of its slice.
 pub struct Record<S> {
-    /// The time packed with the sequence: `time_sequence` of a Trade, `index` of a TimeAndSale.
-    pub packed_time: i64,
+    /// The time of the event in nanoseconds since the Unix epoch, with the nanosecond part.
+    pub time_nanos: i64,
     pub nano_part: i32,
     pub symbol: S,
 }
@@ -341,7 +390,7 @@ impl Receiver {
         let mut interval = self.lags.lock();
         for record in records {
             // A negative lag keeps its sign in the sums; the histogram takes it as 0.
-            let lag = event_lag_nanos(now_nanos, record.packed_time, record.nano_part);
+            let lag = now_nanos - record.time_nanos;
             interval.record(lag);
             count += 1;
             sum = sum.wrapping_add(lag);
@@ -382,11 +431,14 @@ struct Consumer {
     endpoint: DXEndpoint,
     subscription: DXFeedSubscription<Event>,
     counters: Arc<Counters>,
+    /// The thread that polls the event queue of the subscription (`--delivery poll`).
+    poller: Option<JoinHandle<()>>,
 }
 
 impl Consumer {
-    /// Creates the endpoint of the role with `dxscheme.nanoTime` on its builder, the subscription, its listener and
-    /// then the symbols of the slice. The endpoint connects later, last.
+    /// Creates the endpoint of the role with `dxscheme.nanoTime` on its builder, the subscription, its listener (or
+    /// its event queue and the thread that polls it) and then the symbols of the slice. The endpoint connects later,
+    /// last.
     fn create(
         name: String,
         options: &Options,
@@ -398,6 +450,7 @@ impl Consumer {
         let event_type = match options.event {
             EventKind::Trade => EventType::Trade,
             EventKind::TimeAndSale => EventType::TimeAndSale,
+            EventKind::Quote => EventType::Quote,
         };
         let subscription = endpoint
             .get_feed()
@@ -410,45 +463,62 @@ impl Consumer {
                 return Err(error);
             }
         };
-        let consumer = Consumer {
+        let mut consumer = Consumer {
             name,
             endpoint,
             subscription,
             counters,
+            poller: None,
         };
-        consumer.subscribe(options.event, slice, shared)?;
+        if let Err(error) = consumer.subscribe(options.event, options.delivery, slice, shared) {
+            // The polling thread, when it started, ends with the subscription.
+            consumer.close();
+            return Err(error);
+        }
         Ok(consumer)
     }
 
-    fn subscribe(&self, kind: EventKind, slice: &[String], shared: &Arc<ConsumerShared>) -> Result<(), String> {
+    fn subscribe(
+        &mut self,
+        kind: EventKind,
+        delivery: Delivery,
+        slice: &[String],
+        shared: &Arc<ConsumerShared>,
+    ) -> Result<(), String> {
         let name = &self.name;
         let mut receiver = Receiver::new(Arc::clone(shared), Arc::clone(&self.counters), slice);
-        self.subscription
-            .add_event_listener(move |events: Events<'_>| {
-                // One clock read per call of the listener.
-                let now = now_epoch_nanos();
-                receiver.receive(
-                    now,
-                    events.filter_map(|event| {
-                        let (packed_time, nano_part) = match (kind, event) {
-                            (EventKind::Trade, EventRef::Trade(trade)) => {
-                                (trade.time_sequence(), trade.time_nano_part())
-                            }
-                            (EventKind::TimeAndSale, EventRef::TimeAndSale(sale)) => {
-                                (sale.index(), sale.time_nano_part())
-                            }
-                            _ => return None,
-                        };
-                        Some(Record {
-                            packed_time,
-                            nano_part,
-                            symbol: move || event.symbol().unwrap_or_default(),
-                        })
-                    }),
-                );
-            })
-            .map_err(|error| format!("cannot subscribe the endpoint {name}: {error}"))?;
-        // The listener is added before the symbols, so that the first events are not missed.
+        match delivery {
+            Delivery::Listener => {
+                self.subscription
+                    .add_event_listener(move |events: Events<'_>| {
+                        // One clock read per call of the listener.
+                        let now = now_epoch_nanos();
+                        receiver.receive(
+                            now,
+                            events.filter_map(|event| {
+                                let (time_nanos, nano_part) = event_time(kind, event)?;
+                                Some(Record {
+                                    time_nanos,
+                                    nano_part,
+                                    symbol: move || event.symbol().unwrap_or_default(),
+                                })
+                            }),
+                        );
+                    })
+                    .map_err(|error| format!("cannot subscribe the endpoint {name}: {error}"))?;
+            }
+            Delivery::Poll => {
+                let queue = EventQueue::new(&self.subscription)
+                    .map_err(|error| format!("cannot subscribe the endpoint {name}: {error}"))?;
+                let (thread_name, shared) = (name.clone(), Arc::clone(shared));
+                let poller = std::thread::Builder::new()
+                    .name(format!("{name} poll"))
+                    .spawn(move || poll_events(&queue, kind, &mut receiver, &thread_name, &shared))
+                    .map_err(|error| format!("cannot start the polling thread of the endpoint {name}: {error}"))?;
+                self.poller = Some(poller);
+            }
+        }
+        // The listener or the queue comes before the symbols, so that the first events are not missed.
         if !slice.is_empty() {
             self.subscription
                 .add_symbols(slice)
@@ -461,9 +531,48 @@ impl Consumer {
         connect_endpoint(&self.endpoint, &self.name, address)
     }
 
-    fn close(&self) {
+    /// Closes the subscription, which also closes its event queue and so ends the polling thread, joins that thread,
+    /// then closes the endpoint.
+    fn close(&mut self) {
         let _ = self.subscription.close();
+        if let Some(poller) = self.poller.take() {
+            let _ = poller.join();
+        }
         let _ = self.endpoint.close_and_await_termination();
+    }
+}
+
+/// The events that one poll of the queue returns at most, and the longest wait of a poll.
+const POLL_LIMIT: usize = 4096;
+const POLL_TIMEOUT: Duration = Duration::from_millis(100);
+
+/// The loop of the polling thread of an instance, until its queue closes, which the close of the subscription does. A
+/// poll that returns events counts as a call of the listener; a failed poll stops the run with its text.
+fn poll_events(queue: &EventQueue, kind: EventKind, receiver: &mut Receiver, name: &str, shared: &ConsumerShared) {
+    loop {
+        match queue.poll(Some(POLL_TIMEOUT), POLL_LIMIT) {
+            Ok(PollResult::Events(events)) => {
+                // One clock read per poll.
+                let now = now_epoch_nanos();
+                receiver.receive(
+                    now,
+                    events.iter().filter_map(|event| {
+                        let (time_nanos, nano_part) = polled_event_time(kind, event)?;
+                        Some(Record {
+                            time_nanos,
+                            nano_part,
+                            symbol: move || Cow::Borrowed(event.symbol()),
+                        })
+                    }),
+                );
+            }
+            Ok(PollResult::NoEvents) => {}
+            Ok(PollResult::Closed) => return,
+            Err(error) => {
+                shared.delivery_failed(format!("cannot poll the event queue of the endpoint {name}: {error}"));
+                return;
+            }
+        }
     }
 }
 
@@ -541,7 +650,7 @@ pub fn run_consumer(
                 connected
             });
         if let Err(error) = started {
-            for consumer in &consumers {
+            for consumer in &mut consumers {
                 consumer.close();
             }
             return ConsumerOutcome {
@@ -612,7 +721,7 @@ pub fn run_consumer(
     // The report is taken before the endpoints close: a closed connector reads 0 for its records.
     let end_epoch_nanos = now_epoch_nanos();
     let connectors = connector_summaries(consumers.iter().map(|consumer| &consumer.endpoint));
-    for consumer in &consumers {
+    for consumer in &mut consumers {
         consumer.close();
     }
     let reporter = match reporter_outcome {
@@ -622,6 +731,9 @@ pub fn run_consumer(
             ReporterOutcome::default()
         }
     };
+    if let Some(message) = shared.delivery_failure() {
+        failure.set(Status::Error, message, stop);
+    }
     if shared.nano_missing() {
         failure.set(
             Status::NanoMissing,
@@ -655,11 +767,11 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::atomic::AtomicBool;
 
-    use dxfeed_graal::event::Trade;
+    use dxfeed_graal::event::{Quote, Trade};
     use dxfeed_graal::{DXEndpoint, Role};
 
     use super::super::cli::{Options, parse};
-    use super::super::events::pack_time_sequence;
+    use super::super::events::{pack_millis_sequence, pack_time_sequence};
     use super::super::symbols::generate_symbols;
     use super::*;
 
@@ -672,7 +784,7 @@ mod tests {
 
     fn record<'a>(packed_time: i64, nano_part: i32, symbol: &'a str) -> Record<impl FnOnce() -> Cow<'a, str>> {
         Record {
-            packed_time,
+            time_nanos: packed_time_nanos(packed_time, nano_part),
             nano_part,
             symbol: move || Cow::Borrowed(symbol),
         }
@@ -695,13 +807,39 @@ mod tests {
     #[test]
     fn the_lag_is_now_minus_the_packed_time_and_the_nanosecond_part() {
         let packed = pack_time_sequence(EPOCH, 7);
+        let lag = |now: i64, nano_part: i32| now - packed_time_nanos(packed, nano_part);
         // The milliseconds of the packed time plus the part are the sending time exactly.
-        assert_eq!(event_lag_nanos(EPOCH + 1500, packed, 456_789), 1500);
+        assert_eq!(lag(EPOCH + 1500, 456_789), 1500);
         // Without the part the lag grows by it.
-        assert_eq!(event_lag_nanos(EPOCH + 1500, packed, 0), 1500 + 456_789);
+        assert_eq!(lag(EPOCH + 1500, 0), 1500 + 456_789);
         // A time in the future keeps its sign.
-        assert_eq!(event_lag_nanos(EPOCH - 2000, packed, 456_789), -2000);
-        assert_eq!(event_lag_nanos(EPOCH - 2000, packed, 0), -2000 + 456_789);
+        assert_eq!(lag(EPOCH - 2000, 456_789), -2000);
+        assert_eq!(lag(EPOCH - 2000, 0), -2000 + 456_789);
+    }
+
+    #[test]
+    fn the_first_failure_of_a_polling_thread_is_kept_and_stops_the_run() {
+        let (_, shared, stop) = receiver(&[], false);
+        assert_eq!(shared.delivery_failure(), None);
+        shared.delivery_failed("first".to_owned());
+        shared.delivery_failed("second".to_owned());
+        assert_eq!(shared.delivery_failure().as_deref(), Some("first"));
+        assert!(stop.is_stopped());
+    }
+
+    #[test]
+    fn the_time_of_a_polled_quote_is_its_time_with_the_nanosecond_part() {
+        let mut quote = Quote::new("A");
+        quote.time_millis_sequence = pack_millis_sequence(EPOCH, 7);
+        quote.time_nano_part = 456_789;
+        // The wire carries the bid and ask times in seconds.
+        quote.bid_time = EPOCH / SECOND * 1000;
+        quote.ask_time = quote.bid_time - 5000;
+        let event = Event::Quote(quote);
+        assert_eq!(polled_event_time(EventKind::Quote, &event), Some((EPOCH, 456_789)));
+        assert_eq!(polled_event_time(EventKind::Trade, &event), None);
+        let trade = Event::Trade(Trade::new("A"));
+        assert_eq!(polled_event_time(EventKind::Quote, &trade), None);
     }
 
     #[test]
@@ -986,6 +1124,25 @@ mod tests {
             (records..=delivered).contains(&lags),
             "{lags} lags, {records} records, {delivered} delivered"
         );
+    }
+
+    #[test]
+    fn two_polling_instances_take_every_symbol_and_end_with_their_queues() {
+        let (outcome, elapsed, live) =
+            run_against_publisher_live("true", &["-C", "2", "--duration", "3s", "--delivery", "poll"]);
+        assert_eq!(outcome.status, Status::Ok, "{outcome:?}");
+        assert_eq!(outcome.error, None);
+        assert_eq!(outcome.symbols_seen, 5, "{outcome:?}");
+        let records: i64 = outcome.reporter.intervals.iter().map(|interval| interval.records).sum();
+        assert!(records > 0, "{outcome:?}");
+        let delivered: i64 = live
+            .records
+            .iter()
+            .map(|counters| counters.records.load(Ordering::Relaxed))
+            .sum();
+        assert_eq!(live.lags.count.load(Ordering::Relaxed), delivered);
+        // The close of the subscriptions ends the polls at once, not after a timeout of each.
+        assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
     }
 
     #[test]

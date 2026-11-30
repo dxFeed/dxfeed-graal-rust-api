@@ -41,10 +41,12 @@ pub const OPTION_LINES: &[&str] = &[
     "  -c, --collector <contract>",
     "                       stream or ticker: the contract that the consumer receives and the",
     "                       default roles (none: PUBLISHER and STREAM_FEED)",
-    "  --event <type>       Trade (default) or TimeAndSale",
+    "  --event <type>       Trade (default), TimeAndSale or Quote",
     "  --role <role>        PUBLISHER or STREAM_PUBLISHER on p, FEED or STREAM_FEED on c",
     "  --batch <n>          p: the events per publishing call, default 100",
     "  --reuse              p: republish the pre-built events in place instead of copying them",
+    "  --delivery <how>     c: listener (default) or poll: take the events from a listener or poll",
+    "                       them from an event queue of the subscription",
     "  --duration <time>    end the run after the time (ms, s or m); Ctrl+C ends it at once",
     "  --warmup <time>      leave the first <time> out of the e2e lag of the summary; on c it starts",
     "                       at the first record, on p at the first batch",
@@ -87,6 +89,7 @@ pub enum Mode {
 pub enum EventKind {
     Trade,
     TimeAndSale,
+    Quote,
 }
 
 impl EventKind {
@@ -95,6 +98,31 @@ impl EventKind {
         match self {
             EventKind::Trade => "Trade",
             EventKind::TimeAndSale => "TimeAndSale",
+            EventKind::Quote => "Quote",
+        }
+    }
+
+    /// Whether the event is lasting (`Trade`, `Quote`): it has the ticker contract, which conflates it.
+    pub fn is_lasting(self) -> bool {
+        matches!(self, EventKind::Trade | EventKind::Quote)
+    }
+}
+
+/// How a consumer takes the events of its subscription (`--delivery`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// From the calls of an event listener.
+    Listener,
+    /// From the polls of an event queue, on a thread of each instance.
+    Poll,
+}
+
+impl Delivery {
+    /// The name as the specification writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Delivery::Listener => "listener",
+            Delivery::Poll => "poll",
         }
     }
 }
@@ -162,6 +190,8 @@ pub struct Options {
     pub role: Option<Role>,
     /// `--reuse`.
     pub reuse: bool,
+    /// `--delivery`; always `Listener` on `p`.
+    pub delivery: Delivery,
     /// `--duration` in milliseconds; `None` when only a signal ends the run.
     pub duration_millis: Option<i64>,
     /// `--warmup` in milliseconds.
@@ -197,6 +227,7 @@ impl Default for Options {
             collector: None,
             role: None,
             reuse: false,
+            delivery: Delivery::Listener,
             duration_millis: None,
             warmup_millis: None,
             summary_file: None,
@@ -223,10 +254,10 @@ impl Options {
         }
     }
 
-    /// Whether the consumer receives conflated events: the role `FEED` with `Trade`, which it receives through the
-    /// ticker contract. Always false on `p`.
+    /// Whether the consumer receives conflated events: the role `FEED` with a lasting event, which it receives through
+    /// the ticker contract. Always false on `p`.
     pub fn is_conflated(&self) -> bool {
-        self.mode == Mode::Consumer && self.role() == Role::Feed && self.event == EventKind::Trade
+        self.mode == Mode::Consumer && self.role() == Role::Feed && self.event.is_lasting()
     }
 
     /// The value of `dxscheme.nanoTime` for the endpoint builders: the last `-Ddxscheme.nanoTime` of the command line,
@@ -349,6 +380,7 @@ enum Flag {
     Summary,
     MetricsPort,
     Legacy,
+    Delivery,
     Help,
     Wildcard,
 }
@@ -358,44 +390,48 @@ struct Spec {
     flag: Flag,
     /// Takes a value: the next argument, or the text after `=` of a long option.
     has_value: bool,
-    /// An option of the mode `p` only, rejected on `c`.
-    producer_only: bool,
+    /// The only mode that takes the option, which the other mode rejects; `None` for an option of both.
+    mode_only: Option<Mode>,
 }
 
-const fn spec(name: &'static str, flag: Flag, has_value: bool, producer_only: bool) -> Spec {
+const fn spec(name: &'static str, flag: Flag, has_value: bool, mode_only: Option<Mode>) -> Spec {
     Spec {
         name,
         flag,
         has_value,
-        producer_only,
+        mode_only,
     }
 }
 
+const P: Option<Mode> = Some(Mode::Producer);
+const C: Option<Mode> = Some(Mode::Consumer);
+
 const OPTIONS: &[Spec] = &[
-    spec("-S", Flag::Symbols, true, false),
-    spec("-C", Flag::Instances, true, false),
-    spec("-r", Flag::Rate, true, true),
-    spec("--rate-limit", Flag::Rate, true, true),
-    spec("-s", Flag::Stat, true, false),
-    spec("--stat", Flag::Stat, true, false),
-    spec("-n", Flag::Name, true, false),
-    spec("--name", Flag::Name, true, false),
-    spec("-c", Flag::Collector, true, false),
-    spec("--collector", Flag::Collector, true, false),
-    spec("--event", Flag::Event, true, false),
-    spec("--batch", Flag::Batch, true, true),
-    spec("--reuse", Flag::Reuse, false, true),
-    spec("--role", Flag::Role, true, false),
-    spec("--duration", Flag::Duration, true, false),
-    spec("--legacy", Flag::Legacy, false, true),
-    spec("--warmup", Flag::Warmup, true, false),
-    spec("--summary", Flag::Summary, true, false),
-    spec("--metrics-port", Flag::MetricsPort, true, false),
-    spec("--help", Flag::Help, false, false),
-    spec("-h", Flag::Help, false, false),
-    spec("-help", Flag::Help, false, false),
-    spec("-w", Flag::Wildcard, false, false),
-    spec("--wildcard", Flag::Wildcard, false, false),
+    spec("-S", Flag::Symbols, true, None),
+    spec("-C", Flag::Instances, true, None),
+    spec("-r", Flag::Rate, true, P),
+    spec("--rate-limit", Flag::Rate, true, P),
+    spec("-s", Flag::Stat, true, None),
+    spec("--stat", Flag::Stat, true, None),
+    spec("-n", Flag::Name, true, None),
+    spec("--name", Flag::Name, true, None),
+    spec("-c", Flag::Collector, true, None),
+    spec("--collector", Flag::Collector, true, None),
+    spec("--event", Flag::Event, true, None),
+    spec("--batch", Flag::Batch, true, P),
+    spec("--reuse", Flag::Reuse, false, P),
+    spec("--role", Flag::Role, true, None),
+    spec("--duration", Flag::Duration, true, None),
+    spec("--legacy", Flag::Legacy, false, P),
+    spec("--delivery", Flag::Delivery, true, C),
+    spec("--warmup", Flag::Warmup, true, None),
+    spec("--summary", Flag::Summary, true, None),
+    spec("--metrics-port", Flag::MetricsPort, true, None),
+    spec("--help", Flag::Help, false, None),
+    spec("-h", Flag::Help, false, None),
+    spec("-help", Flag::Help, false, None),
+    spec("-w", Flag::Wildcard, false, None),
+    spec("--wildcard", Flag::Wildcard, false, None),
 ];
 
 /// The state of one parsing.
@@ -567,7 +603,16 @@ impl Parser {
                 self.options.event = match value {
                     "Trade" => EventKind::Trade,
                     "TimeAndSale" => EventKind::TimeAndSale,
-                    _ => return Err(format!("{flag} is Trade or TimeAndSale: '{value}'")),
+                    "Quote" => EventKind::Quote,
+                    _ => return Err(format!("{flag} is Trade, TimeAndSale or Quote: '{value}'")),
+                };
+                Ok(())
+            }
+            Flag::Delivery => {
+                self.options.delivery = match value {
+                    "listener" => Delivery::Listener,
+                    "poll" => Delivery::Poll,
+                    _ => return Err(format!("{flag} is listener or poll: '{value}'")),
                 };
                 Ok(())
             }
@@ -623,8 +668,10 @@ impl Parser {
             ));
         }
         let event = options.event.name();
-        if options.collector == Some(Collector::Ticker) && options.event != EventKind::Trade {
-            return Err(format!("-c ticker needs --event Trade: {event} has no ticker contract"));
+        if options.collector == Some(Collector::Ticker) && !options.event.is_lasting() {
+            return Err(format!(
+                "-c ticker needs --event Trade or Quote: {event} has no ticker contract"
+            ));
         }
         // Without --role, -c selects a role that receives its contract; without -c, either role of the mode is valid.
         let (Some(collector), Some(role)) = (options.collector, options.role) else {
@@ -636,8 +683,8 @@ impl Parser {
                 "--role {} conflicts with -c ticker for {event}",
                 role_name(role)
             )),
-            // FEED receives Trade through the ticker contract, not the stream contract of -c stream.
-            Collector::Stream if role == Role::Feed && options.event == EventKind::Trade => Err(format!(
+            // FEED receives Trade and Quote through the ticker contract, not the stream contract of -c stream.
+            Collector::Stream if role == Role::Feed && options.event.is_lasting() => Err(format!(
                 "--role {} conflicts with -c stream for {event}",
                 role_name(role)
             )),
@@ -692,8 +739,14 @@ impl Parser {
             let Some(flag_spec) = OPTIONS.iter().find(|spec| spec.name == flag) else {
                 return Err(format!("unknown flag {flag}"));
             };
-            if flag_spec.producer_only && !self.producer() {
-                return Err(format!("{flag} is an option of the mode p"));
+            match flag_spec.mode_only {
+                Some(Mode::Producer) if !self.producer() => {
+                    return Err(format!("{flag} is an option of the mode p"));
+                }
+                Some(Mode::Consumer) if self.producer() => {
+                    return Err(format!("{flag} is an option of the mode c"));
+                }
+                _ => {}
             }
             let value = if flag_spec.has_value {
                 match inline_value {
@@ -760,7 +813,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::net_test::kit::kit_json;
+    use crate::net_test::kit::{kit_json, kit_knows_feature};
 
     fn parse_args(args: &[&str]) -> Result<Options, String> {
         parse(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>())
@@ -804,12 +857,31 @@ mod tests {
             "name" => Value::from(options.name.as_str()),
             "conflated" => Value::from(options.is_conflated()),
             "isolate_arguments" => Value::from(options.isolate_arguments.clone()),
+            "delivery" => {
+                if producer {
+                    Value::Null
+                } else {
+                    Value::from(options.delivery.name())
+                }
+            }
             other => panic!("unknown setting {other}"),
         }
     }
 
-    /// The optional features of this tool: it has the isolate arguments and lacks the legacy publishing function.
-    const FEATURES: &[&str] = &["isolate"];
+    /// The optional features of this tool: it has the isolate arguments, Quote and the delivery by polling, and lacks
+    /// the legacy publishing function.
+    const FEATURES: &[&str] = &["isolate", "quote", "delivery"];
+
+    /// The errors of a kit older than the feature `quote`, whose vectors expect them of every tool: a tool with the
+    /// feature gives the errors of the vectors that require it.
+    const ERRORS_BEFORE_QUOTE: &[&str] = &["--event is Trade or TimeAndSale: ", "-c ticker needs --event Trade: "];
+
+    fn is_superseded(entry: &Value, kit_knows_quote: bool) -> bool {
+        !kit_knows_quote
+            && entry["error"]
+                .as_str()
+                .is_some_and(|error| ERRORS_BEFORE_QUOTE.iter().any(|old| error.starts_with(old)))
+    }
 
     fn needs_absent_feature(entry: &Value) -> bool {
         entry["requires"].as_array().is_some_and(|requires| {
@@ -828,9 +900,10 @@ mod tests {
         let vectors = kit_json("cli-vectors.json");
         let entries = vectors["vectors"].as_array().unwrap();
         assert!(!entries.is_empty(), "cli-vectors.json has no vectors");
+        let kit_knows_quote = kit_knows_feature("quote");
         let (mut checked, mut skipped) = (0, 0);
         for entry in entries {
-            if needs_absent_feature(entry) {
+            if needs_absent_feature(entry) || is_superseded(entry, kit_knows_quote) {
                 skipped += 1;
                 continue;
             }
@@ -1246,7 +1319,10 @@ mod tests {
         assert_eq!(options(&with(&["--batch", "000000000000000001"])).batch, 1);
         rejected(&with(&["-C", "1.5"]), "-C needs a number from 1 to 1000: '1.5'");
         rejected(&with(&["-C", "+1"]), "-C needs a number from 1 to 1000: '+1'");
-        rejected(&with(&["--event", "quote"]), "--event is Trade or TimeAndSale: 'quote'");
+        rejected(
+            &with(&["--event", "quote"]),
+            "--event is Trade, TimeAndSale or Quote: 'quote'",
+        );
         rejected(
             &with(&["--role", "feed"]),
             "--role is PUBLISHER or STREAM_PUBLISHER: 'feed'",
@@ -1259,6 +1335,76 @@ mod tests {
         assert!(is_server_address(":7000"));
         assert!(!is_server_address("localhost:7000"));
         assert!(!is_server_address(""));
+    }
+
+    #[test]
+    fn quote_has_the_roles_and_the_contracts_of_trade() {
+        let c = ["c", "127.0.0.1:7000", "-S", "10", "--event", "Quote"];
+        let with = |extra: &[&'static str]| [&c[..], extra].concat();
+        let stream = options(&c);
+        assert_eq!((stream.event, stream.role()), (EventKind::Quote, Role::StreamFeed));
+        assert!(!stream.is_conflated());
+        assert!(options(&with(&["-c", "ticker"])).is_conflated());
+        assert!(options(&with(&["--role", "FEED"])).is_conflated());
+        rejected(
+            &with(&["-c", "stream", "--role", "FEED"]),
+            "--role FEED conflicts with -c stream for Quote",
+        );
+        rejected(
+            &[
+                "p",
+                ":7000",
+                "-S",
+                "10",
+                "--event",
+                "Quote",
+                "-c",
+                "ticker",
+                "--role",
+                "STREAM_PUBLISHER",
+            ],
+            "--role STREAM_PUBLISHER conflicts with -c ticker for Quote",
+        );
+        rejected(
+            &[
+                "c",
+                "127.0.0.1:7000",
+                "-S",
+                "10",
+                "--event",
+                "TimeAndSale",
+                "-c",
+                "ticker",
+            ],
+            "-c ticker needs --event Trade or Quote: TimeAndSale has no ticker contract",
+        );
+        assert!(!options(&["p", ":7000", "-S", "10", "--event", "Quote", "-c", "ticker"]).is_conflated());
+    }
+
+    #[test]
+    fn delivery_is_an_option_of_the_consumer() {
+        let c = ["c", "127.0.0.1:7000", "-S", "10"];
+        let with = |extra: &[&'static str]| [&c[..], extra].concat();
+        assert_eq!(options(&c).delivery, Delivery::Listener);
+        assert_eq!(options(&with(&["--delivery", "poll"])).delivery, Delivery::Poll);
+        assert_eq!(
+            options(&with(&["--delivery", "poll", "--delivery=listener"])).delivery,
+            Delivery::Listener
+        );
+        rejected(
+            &with(&["--delivery", "queue"]),
+            "--delivery is listener or poll: 'queue'",
+        );
+        rejected(
+            &["p", ":7000", "-S", "10", "--delivery", "poll"],
+            "--delivery is an option of the mode c",
+        );
+        rejected(
+            &["p", ":7000", "-S", "10", "--delivery"],
+            "--delivery is an option of the mode c",
+        );
+        rejected(&with(&["--delivery"]), "missing value of --delivery");
+        assert!(usage_text().contains("  --delivery <how>     c: listener (default) or poll"));
     }
 
     #[test]

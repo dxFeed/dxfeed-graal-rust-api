@@ -64,10 +64,39 @@ pub fn schema_errors(schema: &Value, instance: &Value) -> Vec<String> {
     errors
 }
 
+/// Whether the kit knows the optional feature: a vector of `cli-vectors.json` requires the feature or its absence. The
+/// kit of a specification older than the feature has no such vector, and its vectors of the tools without the feature
+/// contradict this tool.
+pub fn kit_knows_feature(feature: &str) -> bool {
+    let absent = format!("!{feature}");
+    kit_json("cli-vectors.json")["vectors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry["requires"].as_array())
+        .flatten()
+        .any(|required| required == feature || *required == *absent)
+}
+
+/// The keys of the summary that came with an optional feature of the tool, by the object that holds them: the schema
+/// of a kit older than the feature lacks them and rejects them as additional properties.
+const FEATURE_KEYS: &[(&str, &str)] = &[("config", "delivery")];
+
 /// The errors of a summary text against `nettest-summary.schema.json` of the kit; a text that is not JSON is one error.
+/// A key of `FEATURE_KEYS` that the schema lacks is left out of the check.
 pub fn summary_errors(text: &str) -> Vec<String> {
     match serde_json::from_str::<Value>(text) {
-        Ok(summary) => schema_errors(&kit_json("nettest-summary.schema.json"), &summary),
+        Ok(mut summary) => {
+            let schema = kit_json("nettest-summary.schema.json");
+            for (object, key) in FEATURE_KEYS {
+                if schema["properties"][object]["properties"].get(key).is_none()
+                    && let Some(object) = summary.get_mut(object).and_then(Value::as_object_mut)
+                {
+                    object.remove(*key);
+                }
+            }
+            schema_errors(&schema, &summary)
+        }
         Err(error) => vec![format!("the summary is not JSON: {error}")],
     }
 }

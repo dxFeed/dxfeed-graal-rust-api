@@ -4,7 +4,7 @@
 use std::time::SystemTime;
 
 use dxfeed_graal::Event;
-use dxfeed_graal::event::{TimeAndSale, Trade};
+use dxfeed_graal::event::{Quote, TimeAndSale, Trade};
 
 use super::cli::EventKind;
 use super::statistics::{NANOS_PER_MILLI, NANOS_PER_SECOND};
@@ -30,27 +30,54 @@ pub fn now_epoch_nanos() -> i64 {
         .map_or(0, |time| time.as_nanos() as i64)
 }
 
-/// What a fill writes into an event.
+/// Packs the time and the sequence as `Quote.time_millis_sequence` does: the milliseconds of the second in bits 22 to
+/// 31, the sequence in bits 0 to 21. The seconds go into the bid and ask times.
+pub fn pack_millis_sequence(epoch_nanos: i64, sequence: u32) -> i32 {
+    let millis = (epoch_nanos / NANOS_PER_MILLI) % 1000;
+    ((millis as u32) << 22 | (sequence & SEQUENCE_MASK)) as i32
+}
+
+/// What a fill writes into an event: the time and the sequence, and a price and a size; a Quote takes the bid from
+/// them and the ask from the next row of the table.
 struct Stamp {
-    packed: i64,
-    nano_part: i32,
+    epoch_nanos: i64,
+    sequence: u32,
     price: f64,
     size: f64,
+    ask_price: f64,
+    ask_size: f64,
+}
+
+impl Stamp {
+    fn nano_part(&self) -> i32 {
+        (self.epoch_nanos % NANOS_PER_MILLI) as i32
+    }
 }
 
 fn apply_stamp(event: &mut Event, stamp: &Stamp) {
     match event {
         Event::Trade(trade) => {
-            trade.time_sequence = stamp.packed;
-            trade.time_nano_part = stamp.nano_part;
+            trade.time_sequence = pack_time_sequence(stamp.epoch_nanos, stamp.sequence);
+            trade.time_nano_part = stamp.nano_part();
             trade.price = stamp.price;
             trade.size = stamp.size;
         }
         Event::TimeAndSale(sale) => {
-            sale.index = stamp.packed;
-            sale.time_nano_part = stamp.nano_part;
+            sale.index = pack_time_sequence(stamp.epoch_nanos, stamp.sequence);
+            sale.time_nano_part = stamp.nano_part();
             sale.price = stamp.price;
             sale.size = stamp.size;
+        }
+        Event::Quote(quote) => {
+            let millis = stamp.epoch_nanos / NANOS_PER_MILLI;
+            quote.time_millis_sequence = pack_millis_sequence(stamp.epoch_nanos, stamp.sequence);
+            quote.time_nano_part = stamp.nano_part();
+            quote.bid_time = millis;
+            quote.ask_time = millis;
+            quote.bid_price = stamp.price;
+            quote.bid_size = stamp.size;
+            quote.ask_price = stamp.ask_price;
+            quote.ask_size = stamp.ask_size;
         }
         _ => {}
     }
@@ -61,6 +88,7 @@ fn overwrite(slot: &mut Event, source: &Event) {
     match (slot, source) {
         (Event::Trade(slot), Event::Trade(source)) => slot.clone_from(source),
         (Event::TimeAndSale(slot), Event::TimeAndSale(source)) => slot.clone_from(source),
+        (Event::Quote(slot), Event::Quote(source)) => slot.clone_from(source),
         (slot, source) => slot.clone_from(source),
     }
 }
@@ -117,6 +145,7 @@ impl EventPool {
                 .map(|symbol| match kind {
                     EventKind::Trade => Event::Trade(Trade::new(symbol)),
                     EventKind::TimeAndSale => Event::TimeAndSale(TimeAndSale::new(symbol)),
+                    EventKind::Quote => Event::Quote(Quote::new(symbol)),
                 })
                 .collect(),
             prices: Vec::with_capacity(TABLE_SIZE),
@@ -144,13 +173,17 @@ impl EventPool {
         )
     }
 
-    /// The stamp of the next event: the next sequence of the instance (22 bits, wrapping), the time and the row.
+    /// The stamp of the next event: the next sequence of the instance (22 bits, wrapping), the time, the row and the
+    /// next row (the ask of a Quote), without another draw.
     fn next_stamp(&mut self, epoch_nanos: i64, row: usize) -> Stamp {
+        let ask_row = (row + 1) % TABLE_SIZE;
         let stamp = Stamp {
-            packed: pack_time_sequence(epoch_nanos, self.sequence),
-            nano_part: (epoch_nanos % NANOS_PER_MILLI) as i32,
+            epoch_nanos,
+            sequence: self.sequence,
             price: self.prices[row],
             size: self.sizes[row],
+            ask_price: self.prices[ask_row],
+            ask_size: self.sizes[ask_row],
         };
         self.sequence = self.sequence.wrapping_add(1);
         stamp
@@ -340,6 +373,120 @@ mod tests {
         assert_eq!((packed >> 22) & 0x3FF, 234);
         assert_eq!(packed & 0x3F_FFFF, 5);
         assert_eq!(pack_time_sequence(NANOS, 0x40_0005) & 0x3F_FFFF, 5);
+    }
+
+    fn quote(event: &Event) -> &Quote {
+        let Event::Quote(quote) = event else {
+            panic!("{event:?}");
+        };
+        quote
+    }
+
+    #[test]
+    fn the_first_quotes_equal_the_kit_with_and_without_reuse() {
+        let vectors = kit_json("pool-vectors.json");
+        let pool_symbols = symbols(100);
+        for entry in vectors["instances"].as_array().unwrap() {
+            let instance = entry["instance"].as_u64().unwrap();
+            // A kit of a specification without the feature `quote` has no Quote vectors.
+            let Some(expected) = entry["events"]["first_quotes"].as_array() else {
+                println!("pool-vectors.json: no first_quotes, skipped");
+                return;
+            };
+            for reuse in [false, true] {
+                let mut pool = EventPool::new(EventKind::Quote, &pool_symbols, instance);
+                let mut batch = Vec::new();
+                pool.fill_at(&mut batch, expected.len(), reuse, KIT_EPOCH);
+                assert_eq!(batch.len(), expected.len());
+                let indexes: Vec<u64> = expected.iter().map(|e| e["symbol_index"].as_u64().unwrap()).collect();
+                for (i, (event, want)) in batch.iter().zip(expected).enumerate() {
+                    let quote = quote(event);
+                    let row = want["row"].as_u64().unwrap();
+                    assert_eq!((kit_hex(&want["draw"]) >> 8) % TABLE_SIZE as u64, row, "row {i}");
+                    assert_eq!(want["ask_row"].as_u64().unwrap(), (row + 1) % TABLE_SIZE as u64);
+                    let index = want["symbol_index"].as_u64().unwrap() as usize;
+                    assert_eq!(quote.symbol, pool_symbols[index], "symbol {i} of {instance}");
+                    let drawn_twice = indexes.iter().filter(|&&other| other as usize == index).count() > 1;
+                    if !(reuse && drawn_twice) {
+                        let sequence = i as u32;
+                        assert_eq!(quote.time_millis_sequence, pack_millis_sequence(KIT_EPOCH, sequence));
+                        assert_eq!(
+                            quote.bid_price,
+                            want["bid_price"].as_f64().unwrap(),
+                            "{i} of {instance}"
+                        );
+                        assert_eq!(quote.bid_size, want["bid_size"].as_f64().unwrap(), "{i} of {instance}");
+                        assert_eq!(
+                            quote.ask_price,
+                            want["ask_price"].as_f64().unwrap(),
+                            "{i} of {instance}"
+                        );
+                        assert_eq!(quote.ask_size, want["ask_size"].as_f64().unwrap(), "{i} of {instance}");
+                    }
+                    assert_eq!(quote.bid_time, KIT_EPOCH / NANOS_PER_MILLI);
+                    assert_eq!(quote.ask_time, KIT_EPOCH / NANOS_PER_MILLI);
+                    assert_eq!(quote.time_nano_part, 456_789);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_quote_times_equal_the_kit_as_published_and_as_received() {
+        let vectors = kit_json("pool-vectors.json");
+        let Some(entries) = vectors["quote_time"].as_array() else {
+            println!("pool-vectors.json: no quote_time, skipped");
+            return;
+        };
+        for entry in entries {
+            let epoch = entry["epoch_ns"].as_i64().unwrap();
+            let sequence = entry["sequence"].as_u64().unwrap() as u32;
+            let nano_part = entry["nano_part"].as_i64().unwrap() as i32;
+            let mut pool = EventPool::new(EventKind::Quote, &symbols(1), 1);
+            pool.sequence = sequence;
+            let mut batch = Vec::new();
+            pool.fill_at(&mut batch, 1, false, epoch);
+            let published = quote(&batch[0]);
+            assert_eq!(
+                u64::from(published.time_millis_sequence as u32),
+                kit_hex(&entry["time_millis_sequence"]),
+                "{epoch} {sequence}"
+            );
+            assert_eq!(published.bid_time, entry["bid_time"].as_i64().unwrap());
+            assert_eq!(published.ask_time, entry["ask_time"].as_i64().unwrap());
+            assert_eq!(published.time_nano_part, nano_part);
+            // The wire carries the bid and ask times in seconds: the time of the received quote takes the
+            // milliseconds from time_millis_sequence.
+            let mut received = published.clone();
+            received.bid_time = entry["received_bid_time"].as_i64().unwrap();
+            received.ask_time = entry["received_ask_time"].as_i64().unwrap();
+            let time = entry["received_time_ms"].as_i64().unwrap();
+            assert_eq!(received.time(), time, "{epoch} {sequence}");
+            assert_eq!(received.time_nanos(), time * NANOS_PER_MILLI + i64::from(nano_part));
+        }
+    }
+
+    #[test]
+    fn a_quote_pool_starts_with_nan_and_a_fill_takes_the_ask_from_the_next_row() {
+        let mut pool = EventPool::new(EventKind::Quote, &symbols(10), 1);
+        for event in &pool.events {
+            let quote = quote(event);
+            assert!(quote.bid_price.is_nan() && quote.bid_size.is_nan());
+            assert!(quote.ask_price.is_nan() && quote.ask_size.is_nan());
+        }
+        let mut random = XorShift64Star::new(instance_seed(1));
+        (0..2 * TABLE_SIZE).for_each(|_| {
+            random.next();
+        });
+        let mut batch = Vec::new();
+        pool.fill_at(&mut batch, 50, false, NANOS);
+        for event in &batch {
+            let row = ((random.next() >> 8) % TABLE_SIZE as u64) as usize;
+            let quote = quote(event);
+            assert_eq!((quote.bid_price, quote.bid_size), (pool.prices[row], pool.sizes[row]));
+            let ask = (row + 1) % TABLE_SIZE;
+            assert_eq!((quote.ask_price, quote.ask_size), (pool.prices[ask], pool.sizes[ask]));
+        }
     }
 
     #[test]

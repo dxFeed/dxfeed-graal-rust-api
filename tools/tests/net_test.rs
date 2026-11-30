@@ -970,11 +970,12 @@ fn lag_of(summary: &serde_json::Value) -> (i64, i64) {
     (lag["count"].as_i64().unwrap(), lag["mean_ns"].as_i64().unwrap())
 }
 
-#[test]
-fn two_consumer_instances_see_every_symbol_of_a_publisher_process() {
+/// Runs a publisher tool of 100 symbols and two consumer instances of the tool against it, with the extra arguments of
+/// each side, and checks the lines and the summary of the consumer; returns the summary. `test` names the directory of\n/// the summary file.
+fn two_consumer_instances_with(test: &str, publisher_extra: &[&str], consumer_extra: &[&str]) -> serde_json::Value {
     let port = free_port();
     let address = format!(":{port}");
-    let publisher = Tool::start(&[
+    let mut publisher_args = vec![
         "p",
         &address,
         "-S",
@@ -985,12 +986,14 @@ fn two_consumer_instances_see_every_symbol_of_a_publisher_process() {
         "1s",
         "--duration",
         "12s",
-    ]);
+    ];
+    publisher_args.extend_from_slice(publisher_extra);
+    let publisher = Tool::start(&publisher_args);
     let publisher = publisher.accepting(port);
-    let directory = TempDir::new("pair-consumer");
+    let directory = TempDir::new(test);
     let file = directory.file("summary.json");
     let client = format!("127.0.0.1:{port}");
-    let consumer = run(&[
+    let mut consumer_args = vec![
         "c",
         &client,
         "-S",
@@ -1003,7 +1006,9 @@ fn two_consumer_instances_see_every_symbol_of_a_publisher_process() {
         "5s",
         "--summary",
         &file,
-    ]);
+    ];
+    consumer_args.extend_from_slice(consumer_extra);
+    let consumer = run(&consumer_args);
     let publisher = publisher.finish();
     assert_eq!(publisher.code(), Some(0), "{publisher:#?}");
     assert_eq!(consumer.code(), Some(0), "{consumer:#?}");
@@ -1027,6 +1032,27 @@ fn two_consumer_instances_see_every_symbol_of_a_publisher_process() {
         .map(|interval| interval["records"].as_i64().unwrap())
         .sum();
     assert_eq!(summary["records"], records, "{summary}");
+    summary
+}
+
+#[test]
+fn two_consumer_instances_see_every_symbol_of_a_publisher_process() {
+    let summary = two_consumer_instances_with("pair-trade", &[], &[]);
+    assert_eq!(summary["config"]["event"], "Trade", "{summary}");
+    assert_eq!(summary["config"]["delivery"], "listener", "{summary}");
+}
+
+#[test]
+fn two_consumer_instances_receive_the_quotes_of_a_publisher_process() {
+    let summary = two_consumer_instances_with("pair-quote", &["--event", "Quote"], &["--event", "Quote"]);
+    assert_eq!(summary["config"]["event"], "Quote", "{summary}");
+    assert_eq!(summary["config"]["conflated"], false, "{summary}");
+}
+
+#[test]
+fn two_consumer_instances_poll_their_event_queues() {
+    let summary = two_consumer_instances_with("pair-poll", &[], &["--delivery", "poll"]);
+    assert_eq!(summary["config"]["delivery"], "poll", "{summary}");
 }
 
 #[test]

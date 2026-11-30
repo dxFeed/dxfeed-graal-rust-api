@@ -485,6 +485,14 @@ fn config_of(options: &Options) -> String {
         .add("duration_ms", number(options.duration_millis))
         .add("nano_time", options.is_nano_time_on().to_string())
         .add("isolate_arguments", string_array(&options.isolate_arguments))
+        .add(
+            "delivery",
+            if producer {
+                "null".to_owned()
+            } else {
+                json_string(options.delivery.name())
+            },
+        )
         .text()
 }
 
@@ -930,6 +938,7 @@ mod tests {
         assert_eq!(value["config"]["warmup_ms"], 10_000);
         assert_eq!(value["config"]["rate_limit"], 5_000);
         assert_eq!(value["config"]["reuse_effective"], false);
+        assert_eq!(value["config"]["delivery"], Value::Null);
         assert_eq!(value["status"], "ok");
         assert_eq!(value["exit_code"], 0);
         assert_eq!(value["error"], Value::Null);
@@ -981,6 +990,7 @@ mod tests {
         assert_eq!(value["config"]["reuse"], Value::Null);
         assert_eq!(value["config"]["reuse_effective"], Value::Null);
         assert_eq!(value["config"]["role"], "STREAM_FEED");
+        assert_eq!(value["config"]["delivery"], "listener");
         assert_eq!(value["publish_call"], Value::Null);
         assert_eq!(value["schedule_slip"], Value::Null);
         assert_eq!(value["symbols_seen"], 100);

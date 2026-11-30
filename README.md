@@ -626,11 +626,17 @@ The tool has no differences from `nettest/1`. The choices the specification leav
   `null`. `config.reuse_effective` is `false`, which the
   specification asks of a tool whose API copies the events anyway: the Rust API copies them into native structures on
   every call, so `--reuse` overwrites one batch in place and saves the Rust allocations only.
-- The optional options: `--legacy` is rejected with `unsupported option: --legacy`, the text that the specification
-  gives for an optional option that a tool does not implement, as the Rust API has no deprecated publishing entry
-  point; the tests skip the vectors of the kit that need it. `-X<option>` and `-XX:<option>` take `-Xmx`, `-Xms`,
-  `-Xmn`, `-Xss` and `-XX:<option>` of the isolate, and a rejected one ends the run with 2; `-XX:+PrintGCSummary` is
-  accepted but prints nothing, as the isolate is never torn down.
+- The optional features: the tool has `quote` and `delivery`. `--event Quote` publishes and receives Quote with the
+  roles and the contracts of Trade, and `--delivery poll` on `c` takes the events of each instance from an event queue
+  of its subscription, which a thread of the instance polls with a timeout of 100 ms and at most 4096 events a poll;
+  `config.delivery` of the summary names the delivery. `--legacy` is rejected with `unsupported option: --legacy`, the
+  text that the specification gives for an optional option that a tool does not implement, as the Rust API has no
+  deprecated publishing entry point; the tests skip the vectors of the kit that need it. `-X<option>` and
+  `-XX:<option>` take `-Xmx`, `-Xms`, `-Xmn`, `-Xss` and `-XX:<option>` of the isolate, and a rejected one ends the
+  run with 2; `-XX:+PrintGCSummary` is accepted but prints nothing, as the isolate is never torn down.
+- The kit of the tests: the tests read the kit of the SDK archive, or the directory that the environment variable
+  `NETTEST_KIT_DIR` names when the tools are built. With a kit older than the features `quote` and `delivery`, they
+  skip its vectors that expect the errors of a tool without them and check the summary without `config.delivery`.
 - The metrics: with the SDK, which reports `MESSAGE_CONNECTOR_IO_STATISTICS`, a scrape has every family of its side
   that the samples of the kit have, the connector statistics v2 included, and the connector lag only on `c`;
   `nettest_schedule_slip_seconds` has a value only with `-r`, as there is no schedule without it. The runtime,
