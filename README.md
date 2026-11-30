@@ -567,7 +567,7 @@ options:
 - [x] [PerfTest](tools/src/perf_test.rs) connects to the specified address(es) and calculates performance counters
   (events per second, memory usage, CPU usage, etc.)
 - [x] [LatencyTest](tools/src/latency_test.rs) connects to the specified address(es) and calculates latency
-- [x] [NetTest](tools/src/net_test.rs) publishes generated Trade or TimeAndSale events (`p`) or receives them and
+- [x] [NetTest](tools/src/net_test.rs) publishes generated Trade, TimeAndSale or Quote events (`p`) or receives them and
   reports the end-to-end lag (`c`), printing the statistics lines of the QD tool NetTest, as the NetTest of the C API
   does; see [NetTest](#nettest) below
 - [x] [Qds](tools/src/qds.rs) collection of tools ported from the Java qds-tools
