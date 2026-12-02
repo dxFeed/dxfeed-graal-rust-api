@@ -43,11 +43,17 @@ breaking change is a warning, from 1.0.0 on an error. Run it locally with `cargo
 
 On a branch, in a pull request:
 
-1. Set the version in `Cargo.toml` (`[workspace.package] version`); the crate versions follow SemVer of the Rust API,
-   not that of the SDK. If the bindings changed, also set the version of `dxfeed-graal-sys/Cargo.toml`, with the SDK
-   version as build metadata, and the `dxfeed-graal-sys` dependency of `dxfeed-graal/Cargo.toml` and
-   `tools/Cargo.toml`. Run `cargo check` to update `Cargo.lock`.
-2. Add the section `## vX.Y.Z` to the top of `ReleaseNotes.md`.
+1. Set the versions; the crate versions follow SemVer of the Rust API, not that of the SDK:
+
+   ```bash
+   cargo run -p xtask -- set-version X.Y.Z
+   ```
+
+   It sets `[workspace.package] version` in `Cargo.toml`, adds an empty section `## vX.Y.Z` to the top of
+   `ReleaseNotes.md` and updates `Cargo.lock`. If the bindings changed, add `--sys A.B.C`: it also sets the version of
+   `dxfeed-graal-sys/Cargo.toml` to `A.B.C+sdk.<SDK version>` and the requirement of `dxfeed-graal-sys` in
+   `dxfeed-graal/Cargo.toml` and `tools/Cargo.toml`. A version lower than the current one is refused.
+2. Write the section `## vX.Y.Z` of `ReleaseNotes.md`.
 3. Check the tag, the version of `dxfeed-graal-sys` (its SDK and the dependencies on it) and the notes locally:
 
    ```bash

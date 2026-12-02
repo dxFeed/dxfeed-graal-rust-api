@@ -210,6 +210,154 @@ pub fn release_notes(tag: &str) -> Result<String, String> {
     notes_section(&read(&root.join(NOTES_FILE))?, tag.version).map(|notes| notes.trim_end().to_owned())
 }
 
+/// Checks that `version` is `<major>.<minor>.<patch>[-<suffix>]` and its numbers are not below those of `current`.
+pub fn check_new_version(current: &str, version: &str) -> Result<(), String> {
+    let tag = format!("v{version}");
+    parse_tag(&tag).map_err(|_| format!("{version} is not a version <major>.<minor>.<patch>[-<suffix>]"))?;
+    let numbers = |version: &str| -> Vec<u64> {
+        let release = version.split(['-', '+']).next().unwrap_or_default();
+        release.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    if numbers(version) < numbers(current) {
+        return Err(format!("{version} is lower than the current version {current}"));
+    }
+    Ok(())
+}
+
+/// The manifest with the `version` of its `table` (`[package]`, `[workspace.package]`) replaced; the rest of the text
+/// stays as it is.
+pub fn set_table_version(manifest: &str, table: &str, version: &str) -> Result<String, String> {
+    let mut in_table = false;
+    let mut done = false;
+    let mut text = String::with_capacity(manifest.len() + version.len());
+    for line in manifest.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_table = trimmed == table;
+        } else if in_table
+            && !done
+            && let Some(old) = string_value(trimmed, "version")
+        {
+            text.push_str(&line.replacen(&format!("\"{old}\""), &format!("\"{version}\""), 1));
+            done = true;
+            continue;
+        }
+        text.push_str(line);
+    }
+    done.then_some(text).ok_or_else(|| format!("no {table} version"))
+}
+
+/// The manifest with the version requirement of its `dxfeed-graal-sys` dependency replaced; the rest of the text stays
+/// as it is.
+pub fn set_sys_requirement(manifest: &str, version: &str) -> Result<String, String> {
+    let old = sys_requirement(manifest).ok_or(format!("no version of the {SYS_CRATE} dependency"))?;
+    let mut done = false;
+    let mut text = String::with_capacity(manifest.len() + version.len());
+    for line in manifest.split_inclusive('\n') {
+        let dependency = line
+            .trim_start()
+            .strip_prefix(SYS_CRATE)
+            .is_some_and(|rest| rest.trim_start().starts_with('='));
+        match line.find("version").filter(|_| dependency && !done) {
+            Some(at) => {
+                let (head, tail) = line.split_at(at);
+                text.push_str(head);
+                text.push_str(&tail.replacen(&format!("\"{old}\""), &format!("\"{version}\""), 1));
+                done = true;
+            }
+            None => text.push_str(line),
+        }
+    }
+    Ok(text)
+}
+
+/// The release notes with an empty section `## v<version>` on top of the others, or `None` if they have it.
+pub fn add_notes_section(notes: &str, version: &str) -> Option<String> {
+    let heading = format!("## v{version}");
+    if notes.lines().any(|line| line.trim_end() == heading) {
+        return None;
+    }
+    let mut at = 0;
+    for line in notes.split_inclusive('\n') {
+        if line.starts_with("## ") {
+            break;
+        }
+        at += line.len();
+    }
+    Some(format!("{}{heading}\n\n{}", &notes[..at], &notes[at..]))
+}
+
+/// `set-version <version> [--sys <version>]`: sets the workspace version and, with `sys`, the version of
+/// `dxfeed-graal-sys` (with the SDK of the workspace as build metadata) and its requirement in the manifests that
+/// depend on it; adds the section of the version to the release notes if they have none, updates `Cargo.lock` and
+/// checks the result as `release-notes` does, but for the notes, which are still to be written.
+pub fn set_version(version: &str, sys: Option<&str>) -> Result<String, String> {
+    let root = workspace_root();
+    let mut writes: Vec<(&str, String)> = Vec::new();
+    let mut report = Vec::new();
+
+    let manifest = read(&root.join("Cargo.toml"))?;
+    let current = workspace_version(&manifest)?;
+    check_new_version(&current, version)?;
+    if current != version {
+        writes.push((
+            "Cargo.toml",
+            set_table_version(&manifest, "[workspace.package]", version)?,
+        ));
+        report.push(format!("Cargo.toml: workspace version {current} -> {version}"));
+    }
+
+    if let Some(sys) = sys {
+        let manifest = read(&root.join(SYS_MANIFEST))?;
+        let current =
+            table_version(&manifest, "[package]").ok_or(format!("{SYS_MANIFEST} has no [package] version"))?;
+        check_new_version(current, sys)?;
+        if sys.contains(['-', '+']) {
+            return Err(format!(
+                "the version of {SYS_CRATE} is <major>.<minor>.<patch>, not {sys}"
+            ));
+        }
+        let full = format!("{sys}+sdk.{}", crate::SDK_VERSION);
+        if current != full {
+            writes.push((SYS_MANIFEST, set_table_version(&manifest, "[package]", &full)?));
+            report.push(format!("{SYS_MANIFEST}: {current} -> {full}"));
+        }
+        for path in SYS_DEPENDENTS {
+            let manifest = read(&root.join(path))?;
+            let updated = set_sys_requirement(&manifest, sys).map_err(|error| format!("{path}: {error}"))?;
+            if updated != manifest {
+                writes.push((path, updated));
+                report.push(format!("{path}: requires {SYS_CRATE} {sys}"));
+            }
+        }
+    }
+
+    if let Some(notes) = add_notes_section(&read(&root.join(NOTES_FILE))?, version) {
+        writes.push((NOTES_FILE, notes));
+        report.push(format!("{NOTES_FILE}: an empty section ## v{version} on top"));
+    }
+
+    for (path, text) in &writes {
+        fs::write(root.join(path), text).map_err(|error| format!("cannot write {path}: {error}"))?;
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    run(Command::new(cargo)
+        .args(["update", "--workspace", "--quiet"])
+        .current_dir(&root))?;
+    report.push("Cargo.lock: updated (cargo update --workspace)".into());
+
+    check_version(
+        &parse_tag(&format!("v{version}"))?,
+        &workspace_version(&read(&root.join("Cargo.toml"))?)?,
+    )?;
+    check_workspace_sys_version(&root)?;
+    report.push(format!(
+        "Next: write the section ## v{version} of {NOTES_FILE}, then check it with \
+         `cargo run -p xtask -- release-notes v{version}`"
+    ));
+    Ok(report.join("\n"))
+}
+
 /// `package <tag> <out dir>`: writes the Tools and Samples archives of this platform from the release build into
 /// `out`, and checks that their unpacked executables run.
 pub fn package(tag: &str, out: &Path) -> Result<String, String> {
@@ -454,6 +602,72 @@ mod tests {
                 .contains("empty")
         );
         assert!(notes_section("## v0.1.00\n* x\n", "0.1.0").is_err());
+    }
+
+    #[test]
+    fn new_versions_are_checked() {
+        assert!(check_new_version("1.0.1", "1.1.0").is_ok());
+        assert!(check_new_version("1.0.1", "1.0.1").is_ok());
+        assert!(check_new_version("1.0.1", "2.0.0-rc.1").is_ok());
+        assert!(check_new_version("1.0.0+sdk.3.19.0", "1.1.0").is_ok());
+        assert!(check_new_version("1.9.0", "1.10.0").is_ok());
+        assert!(check_new_version("1.1.0", "1.0.9").unwrap_err().contains("lower"));
+        assert!(
+            check_new_version("1.0.0+sdk.3.19.0", "0.9.0")
+                .unwrap_err()
+                .contains("lower")
+        );
+        for wrong in ["1.1", "v1.1.0", "1.1.0-", "01.1.0"] {
+            assert!(
+                check_new_version("1.0.0", wrong).unwrap_err().contains("not a version"),
+                "{wrong}"
+            );
+        }
+    }
+
+    #[test]
+    fn versions_are_replaced_in_place() {
+        let manifest = "[workspace]\nmembers = [\"a\"]\n\n[workspace.package]\nedition = \"2024\"\n\
+                        version = \"1.0.1\"\nrust-version = \"1.88\"\n\n[dependencies]\nversion = \"9\"\n";
+        let updated = set_table_version(manifest, "[workspace.package]", "1.1.0").unwrap();
+        assert_eq!(updated, manifest.replace("\"1.0.1\"", "\"1.1.0\""));
+        assert_eq!(workspace_version(&updated).unwrap(), "1.1.0");
+        assert!(set_table_version("[package]\nversion.workspace = true\n", "[package]", "1.1.0").is_err());
+
+        let sys = "[package]\nname = \"dxfeed-graal-sys\"\nversion = \"1.0.0+sdk.3.19.0\"\n";
+        assert_eq!(
+            set_table_version(sys, "[package]", "1.1.0+sdk.3.20.0").unwrap(),
+            sys.replace("1.0.0+sdk.3.19.0", "1.1.0+sdk.3.20.0")
+        );
+
+        let api = "[dependencies]\ndxfeed-graal-build = { version = \"1.0.0\" }\n\
+                   dxfeed-graal-sys = { version = \"1.0.0\", path = \"../dxfeed-graal-sys\" }\nx = \"1.0.0\"\n";
+        let updated = set_sys_requirement(api, "1.1.0").unwrap();
+        assert_eq!(
+            updated,
+            api.replace("sys = { version = \"1.0.0\"", "sys = { version = \"1.1.0\"")
+        );
+        assert_eq!(sys_requirement(&updated), Some("1.1.0"));
+        let tools = "[dependencies]\ndxfeed-graal-sys = { path = \"x\", version = \"1.0.0\" }\n";
+        assert_eq!(
+            sys_requirement(&set_sys_requirement(tools, "2.0.0").unwrap()),
+            Some("2.0.0")
+        );
+        assert!(set_sys_requirement("[dependencies]\ndxfeed-graal-sys = { path = \"x\" }\n", "1.1.0").is_err());
+    }
+
+    #[test]
+    fn a_notes_section_goes_on_top_once() {
+        let notes = "## v1.0.1\n\n* One\n\n## v1.0.0\n\n* Zero\n";
+        let added = add_notes_section(notes, "1.1.0").unwrap();
+        assert_eq!(added, format!("## v1.1.0\n\n{notes}"));
+        assert!(add_notes_section(&added, "1.1.0").is_none());
+        assert!(add_notes_section(notes, "1.0.0").is_none());
+        assert_eq!(
+            add_notes_section("# Notes\n\n## v0.1.0\n* x\n", "0.2.0").unwrap(),
+            "# Notes\n\n## v0.2.0\n\n## v0.1.0\n* x\n"
+        );
+        assert_eq!(add_notes_section("", "0.1.0").unwrap(), "## v0.1.0\n\n");
     }
 
     #[test]
