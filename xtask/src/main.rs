@@ -12,7 +12,9 @@
 //! `cargo run -p xtask -- release-tag` prints the tag of the workspace version; `release-notes <tag>` checks the tag
 //! against the workspace version and prints its section of `ReleaseNotes.md`; `package <tag> <out dir>` writes the
 //! Tools and Samples archives of this platform from the release build and checks that the unpacked executables run
-//! (see `HOW_TO_RELEASE.md`).
+//! (see `HOW_TO_RELEASE.md`); `set-version <version> [--sys <version>]` sets the versions of a release (the workspace,
+//! and with `--sys` that of `dxfeed-graal-sys` and the requirements of it), adds its section to `ReleaseNotes.md` and
+//! updates `Cargo.lock`.
 
 mod experimental;
 mod release;
@@ -35,6 +37,10 @@ fn main() -> ExitCode {
         [task] if task == "release-tag" => release::release_tag(),
         [task, tag] if task == "release-notes" => release::release_notes(tag),
         [task, tag, out] if task == "package" => release::package(tag, Path::new(out)),
+        [task, version] if task == "set-version" => release::set_version(version, None),
+        [task, version, flag, sys] if task == "set-version" && flag == "--sys" => {
+            release::set_version(version, Some(sys))
+        }
         _ => {
             eprintln!("usage: cargo run -p xtask -- gen-bindings <unpacked SDK {SDK_VERSION} dir>");
             eprintln!("       cargo run -p xtask -- check-deploy");
@@ -42,6 +48,7 @@ fn main() -> ExitCode {
             eprintln!("       cargo run -p xtask -- release-tag");
             eprintln!("       cargo run -p xtask -- release-notes <tag>");
             eprintln!("       cargo run -p xtask -- package <tag> <out dir>");
+            eprintln!("       cargo run -p xtask -- set-version <version> [--sys <dxfeed-graal-sys version>]");
             return ExitCode::from(2);
         }
     };
