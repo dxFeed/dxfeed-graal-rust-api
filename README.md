@@ -31,6 +31,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
   * [How to connect to QD endpoint](#how-to-connect-to-qd-endpoint)
   * [How to connect to dxLink](#how-to-connect-to-dxlink)
   * [Message Connectors](#message-connectors)
+  * [Login Handlers](#login-handlers)
   * [System Properties](#system-properties)
   * [Threads and Listeners](#threads-and-listeners)
   * [Async](#async)
@@ -301,6 +302,7 @@ fn main() -> dxfeed_graal::Result<()> {
 
     // For token-based authorization, use the following address format:
     // "dxlink:wss://demo.dxfeed.com/market-data/dxlink-ws[login=dxlink:token]"
+    // or a login handler, which renews the token (see Login Handlers).
     let endpoint = DXEndpoint::new_builder()
         .with_property("dxfeed.address", "dxlink:wss://demo.dxfeed.com/market-data/dxlink-ws")
         .build()?;
@@ -379,6 +381,62 @@ fn main() -> dxfeed_graal::Result<()> {
     endpoint.close_and_await_termination()
 }
 ```
+
+### Login Handlers
+
+With the cargo feature `experimental`, a `LoginHandler` supplies the tokens of the connections from a closure and
+renews them without a restart, instead of a fixed token in the address (`[login=entitle:<token>]`). An address selects
+the handler with `[login=callback:<name>]`, which `LoginHandler::address` appends; QTP addresses and `dxlink:` addresses
+alike.
+
+The handler keeps a current token: the initial one, the last one given to `set_token`, or the token of the last
+answered request. A new connection and a login request of the server send it without calling the closure. The
+closure gets a `LoginRequest` when there is no current token or the server rejected it, and answers with `complete` or
+`fail`, at once or later from another thread; dropping a request without an answer fails it. The closure runs on the
+thread that reads the connection, so it must not block: fetch a token from an identity provider on another thread.
+
+```rust
+use std::sync::mpsc;
+
+use dxfeed_graal::{AuthToken, DXEndpoint, LoginHandler};
+
+/// Stands for an HTTP request to an identity provider.
+fn fetch_token() -> dxfeed_graal::Result<AuthToken> {
+    AuthToken::create_bearer_token("<token>")
+}
+
+fn main() -> dxfeed_graal::Result<()> {
+    let (requests, received) = mpsc::channel();
+    // No initial token: the first login request of the server calls the closure, which must not block.
+    let handler = LoginHandler::new(None, move |request, reason| {
+        println!("login requested: {reason}");
+        let _ = requests.send(request);
+    })?;
+    std::thread::spawn(move || {
+        for request in received {
+            let _ = match fetch_token() {
+                Ok(token) => request.complete(&token),
+                Err(error) => request.fail(&error.to_string()),
+            };
+        }
+    });
+
+    let endpoint = DXEndpoint::create()?;
+    endpoint.connect(&handler.address("demo.example.com:7300"))?;
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    // Before the token expires: the next connection sends the new one; reconnect switches at once.
+    handler.set_token(Some(&fetch_token()?))?;
+    endpoint.reconnect()?;
+    std::io::stdin().read_line(&mut String::new()).ok();
+    endpoint.close_and_await_termination()
+}
+```
+
+A failed request leaves its connection without data until the server closes it (after its authentication timeout,
+5 minutes by default) or the application sets a token and calls `reconnect`. A dxLink server asks for a login on every
+connection and cannot tell whether it rejected the token, so the closure answers with the current token only when that
+token is known to be valid. Dropping the handler frees its name, fails its pending requests and drops the closure (in
+the background when it is dropped from a callback of the SDK).
 
 ### System Properties
 
@@ -974,4 +1032,5 @@ the types.
   qds-tools runner
 - [x] With the cargo feature `experimental`: feed filters (`DXFeedFilter`, its builder and its tracker with
   listeners), the ready signal of the event queues (an `eventfd` or a Windows event), the event peek of
-  `TimeSeriesTxModel`, the message connector listener and the last connection errors
+  `TimeSeriesTxModel`, the message connector listener, the last connection errors and the
+  [login handlers](#login-handlers) (`LoginHandler`)

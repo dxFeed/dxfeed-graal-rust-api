@@ -27,8 +27,8 @@ futures-core = { version = "0.3.31", optional = true, default-features = false }
 # through their own next and poll_next.
 stream = ["dep:futures-core"]
 # The experimental tier of the SDK: the feed filters, the ready signal of the event queues, the event peek of the time
-# series transaction models, the message connector listener and the connection errors. They may change in a minor
-# release of the SDK.
+# series transaction models, the message connector listener, the connection errors and the login handlers. They may
+# change in a minor release of the SDK.
 experimental = []
 
 [package.metadata.docs.rs]

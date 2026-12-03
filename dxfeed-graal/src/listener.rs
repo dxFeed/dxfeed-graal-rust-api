@@ -21,6 +21,8 @@ use crate::handle::{Handle, SdkHandle};
 use crate::ipf::InstrumentProfile;
 use crate::ipf::live::ConnectionState;
 use crate::isolate::{self, CallbackScope};
+#[cfg(feature = "experimental")]
+use crate::login_handler::LoginRequest;
 use crate::observable::ObservableSubscriptionChangeListener;
 use crate::ondemand::PropertyValue;
 use crate::subscription::ListenerId;
@@ -67,6 +69,10 @@ pub(crate) type PeekClosure = dyn FnMut(EventRef<'_>) + Send;
 #[cfg(feature = "experimental")]
 pub(crate) type ConnectorClosure = dyn FnMut(MessageConnector) + Send;
 
+/// The closure of a login handler: it gets the request and the reason of the server.
+#[cfg(feature = "experimental")]
+pub(crate) type LoginClosure = dyn FnMut(LoginRequest, &str) + Send;
+
 /// A listener of a subscription.
 pub(crate) type EventListener = Listener<sys::dxfg_v4_feed_event_listener_t, EventClosure>;
 
@@ -104,6 +110,10 @@ pub(crate) type FilterListener = Listener<sys::dxfg_v4_feed_filter_listener_t, F
 /// A listener of the message connectors of an endpoint.
 #[cfg(feature = "experimental")]
 pub(crate) type ConnectorListener = Listener<sys::dxfg_v4_message_connector_listener_t, ConnectorClosure>;
+
+/// A login handler: the SDK calls it like a listener.
+#[cfg(feature = "experimental")]
+pub(crate) type LoginListener = Listener<sys::dxfg_v4_login_handler_t, LoginClosure>;
 
 /// The change listeners of a subscription.
 pub(crate) type ChangeListeners = Listeners<sys::dxfg_v4_observable_subscription_change_listener_t, ChangeClosure>;
@@ -284,6 +294,24 @@ impl ConnectorListener {
             // SAFETY: as for event listeners, with `connector_trampoline`.
             Handle::create(|t, out| unsafe {
                 sys::dxfg_v4_MessageConnectorListener_new(t, Some(connector_trampoline), user_data, out)
+            })
+        })
+    }
+}
+
+#[cfg(feature = "experimental")]
+impl LoginListener {
+    /// Creates the login handler `name` with the initial token `token`, NULL for none, which stays the caller's.
+    pub(crate) fn new(
+        closure: Box<LoginClosure>,
+        name: &std::ffi::CStr,
+        token: *mut sys::dxfg_v4_auth_token_t,
+    ) -> Result<Self> {
+        Self::create(closure, |user_data| {
+            // SAFETY: as for event listeners, with `login_trampoline`; the name is NUL-terminated and the token is
+            // NULL or live.
+            Handle::create(|t, out| unsafe {
+                sys::dxfg_v4_LoginHandler_new(t, name.as_ptr(), token, Some(login_trampoline), user_data, out)
             })
         })
     }
@@ -761,6 +789,32 @@ unsafe extern "C" fn connector_trampoline(
                 Ok(connector) => closure(connector),
                 Err(error) => crate::ErrorManager::report_error("DXEndpoint", &error),
             },
+        )
+    };
+}
+
+#[cfg(feature = "experimental")]
+unsafe extern "C" fn login_trampoline(
+    thread: *mut sys::graal_isolatethread_t,
+    request: *mut sys::dxfg_v4_login_request_t,
+    reason: *const c_char,
+    user_data: *mut c_void,
+) {
+    // SAFETY: the function owns the request handle. A request that the closure does not get, as in a nested call or
+    // while the process exits, is dropped, which fails it.
+    let Some(request) = (unsafe { LoginRequest::from_raw(request) }) else {
+        return;
+    };
+    // SAFETY: `user_data` is the state of a login handler, and the reason is NULL or a NUL-terminated string valid
+    // during this call.
+    unsafe {
+        dispatch::<LoginClosure>(
+            thread,
+            user_data,
+            "LoginHandler",
+            "a login handler",
+            Nested::Warn,
+            |closure| closure(request, &isolate::string(reason)),
         )
     };
 }
