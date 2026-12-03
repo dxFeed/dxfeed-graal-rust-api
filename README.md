@@ -565,7 +565,7 @@ options:
 - [x] [Dump](tools/src/dump.rs) dumps all events received from address. This was designed to retrieve data from a
   file
 - [x] [PerfTest](tools/src/perf_test.rs) connects to the specified address(es) and calculates performance counters
-  (events per second, memory usage, CPU usage, etc.)
+  (events per second, memory usage, CPU usage, etc.), with the heap and the garbage collections of the Graal isolate
 - [x] [LatencyTest](tools/src/latency_test.rs) connects to the specified address(es) and calculates latency
 - [x] [NetTest](tools/src/net_test.rs) publishes generated Trade, TimeAndSale or Quote events (`p`) or receives them and
   reports the end-to-end lag (`c`), printing the statistics lines of the QD tool NetTest, as the NetTest of the C API

@@ -1,10 +1,14 @@
 //! The PerfTest tool on a tape file written by a publisher; no network needed.
 
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use dxfeed_graal::event::Quote;
 use dxfeed_graal::{DXEndpoint, Event, Role};
+use regex::Regex;
 
 /// A file in the temporary directory, removed when the test ends, whether it passes or not.
 struct TempFile(PathBuf);
@@ -104,8 +108,57 @@ fn perf_test_writes_csv() {
         csv[0].starts_with("Timestamp,Rate of events (avg) [events/s],"),
         "{csv:?}"
     );
-    assert!(csv[0].ends_with(",Running time,Entity.Event"), "{csv:?}");
+    assert!(
+        csv[0].ends_with(
+            ",Peak CPU usage [%],Isolate heap used [MByte],Isolate young GC count,Isolate full GC count,\
+             Isolate young GC time [ms],Isolate full GC time [ms],Running time,Entity.Event"
+        ),
+        "{csv:?}"
+    );
     assert_eq!(csv[1], "Parsed symbols: 1");
+}
+
+#[test]
+fn perf_test_reports_the_isolate() {
+    let file = write_tape("perf-isolate.txt");
+    // The tape plays in a loop until the first table is out.
+    let address = format!("file:{}[speed=max,cycle]", file.0.display());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_Tools"))
+        .args(["PerfTest", &address, "Quote", "TEST1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let child = Arc::new(Mutex::new(child));
+    {
+        let child = Arc::clone(&child);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            let _ = child.lock().unwrap().kill();
+        });
+    }
+    let mut isolate = Vec::new();
+    for line in BufReader::new(stdout).lines() {
+        let line = line.unwrap();
+        if line.starts_with("  Isolate ") {
+            isolate.push(line);
+            if isolate.len() == 3 {
+                break;
+            }
+        }
+    }
+    let mut child = child.lock().unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    // The SDK builds use the Serial GC, which gives every value.
+    assert_eq!(isolate.len(), 3, "{isolate:?}");
+    let heap = Regex::new(r"^  Isolate heap used              : [0-9]+\.[0-9]{3} \(MByte\)$").unwrap();
+    let count = Regex::new(r"^  Isolate GC count \(young/full\)  : [0-9]+ / [0-9]+$").unwrap();
+    let time = Regex::new(r"^  Isolate GC time \(young/full\)   : [0-9]+ ms / [0-9]+ ms$").unwrap();
+    assert!(heap.is_match(&isolate[0]), "{isolate:?}");
+    assert!(count.is_match(&isolate[1]), "{isolate:?}");
+    assert!(time.is_match(&isolate[2]), "{isolate:?}");
 }
 
 #[test]

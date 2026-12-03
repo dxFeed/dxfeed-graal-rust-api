@@ -1,5 +1,6 @@
 //! The PerfTest tool: counts the events of a subscription and prints their rates, the memory and the CPU usage of the
-//! process every two seconds, as the PerfTest tool of the C++ API does.
+//! process every two seconds, as the PerfTest tool of the C++ API does, and the heap and the garbage collections of
+//! the isolate, as the PerfTest tool of the .NET API does.
 
 use std::error::Error;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -42,7 +43,77 @@ const PERIOD: Duration = Duration::from_secs(2);
 /// The header of the CSV output.
 pub const CSV_HEADER: &str = "Timestamp,Rate of events (avg) [events/s],Rate of listener calls [calls/s],Number of \
                               events in call (avg) [events],Current memory usage [MByte],Peak memory usage [MByte],\
-                              Current CPU usage [%],Peak CPU usage [%],Running time,Entity.Event";
+                              Current CPU usage [%],Peak CPU usage [%],Isolate heap used [MByte],Isolate young GC \
+                              count,Isolate full GC count,Isolate young GC time [ms],Isolate full GC time [ms],\
+                              Running time,Entity.Event";
+
+/// The text of a value the SDK does not give.
+const NOT_AVAILABLE: &str = "n/a";
+
+/// The heap and the garbage collections of the isolate at a measurement; `None` where the SDK gives no value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IsolateStats {
+    heap_used_bytes: Option<u64>,
+    young_gc_count: Option<u64>,
+    full_gc_count: Option<u64>,
+    young_gc_time: Option<Duration>,
+    full_gc_time: Option<Duration>,
+}
+
+impl IsolateStats {
+    /// Reads them from the SDK; a failed call gives no values, so that the report shows n/a and goes on.
+    pub fn read() -> IsolateStats {
+        system::get_runtime_statistics().map_or_else(
+            |_| IsolateStats::default(),
+            |stats| IsolateStats {
+                heap_used_bytes: stats.heap_used_bytes,
+                young_gc_count: stats.young_gc_count,
+                full_gc_count: stats.full_gc_count,
+                young_gc_time: stats.young_gc_time,
+                full_gc_time: stats.full_gc_time,
+            },
+        )
+    }
+
+    /// The heap in use in MByte with 3 decimals.
+    fn heap_used(&self) -> Option<String> {
+        self.heap_used_bytes
+            .map(|bytes| format!("{:.3}", bytes as f64 / 1024.0 / 1024.0))
+    }
+
+    /// The fields of the CSV line: the heap, the young and full counts, the young and full times; empty if not given.
+    fn csv(&self) -> String {
+        let count = |value: Option<u64>| value.map(|v| v.to_string()).unwrap_or_default();
+        let millis = |value: Option<Duration>| value.map(|v| v.as_millis().to_string()).unwrap_or_default();
+        format!(
+            "{},{},{},{},{}",
+            self.heap_used().unwrap_or_default(),
+            count(self.young_gc_count),
+            count(self.full_gc_count),
+            millis(self.young_gc_time),
+            millis(self.full_gc_time)
+        )
+    }
+
+    /// The three lines of the table, as the .NET tool prints them.
+    fn table(&self) -> String {
+        let count = |value: Option<u64>| value.map_or_else(|| NOT_AVAILABLE.to_owned(), |v| v.to_string());
+        let millis = |value: Option<Duration>| {
+            value.map_or_else(|| NOT_AVAILABLE.to_owned(), |v| format!("{} ms", v.as_millis()))
+        };
+        format!(
+            "\x20 Isolate heap used              : {}\n\
+             \x20 Isolate GC count (young/full)  : {} / {}\n\
+             \x20 Isolate GC time (young/full)   : {} / {}\n",
+            self.heap_used()
+                .map_or_else(|| NOT_AVAILABLE.to_owned(), |heap| format!("{heap} (MByte)")),
+            count(self.young_gc_count),
+            count(self.full_gc_count),
+            millis(self.young_gc_time),
+            millis(self.full_gc_time)
+        )
+    }
+}
 
 /// The share of the CPU that `cpu` time used over `wall` time on `cores` cores; NaN or infinity for no wall time.
 pub fn cpu_usage(cpu: Duration, wall: Duration, cores: usize) -> f64 {
@@ -114,9 +185,15 @@ impl Diagnostic {
     }
 
     /// Takes the measurements since the previous ones and returns the table or the CSV line of them.
+    pub fn measure(&self) -> String {
+        self.measure_with(IsolateStats::read())
+    }
+
+    /// Takes the measurements since the previous ones with the `isolate` statistics and returns the table or the CSV
+    /// line of them.
     ///
     /// The rates are per second of the measured interval; the C++ tool divides by its whole seconds.
-    pub fn measure(&self) -> String {
+    fn measure_with(&self, isolate: IsolateStats) -> String {
         let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let elapsed = state.measured.elapsed();
         let seconds = elapsed.as_secs_f64();
@@ -136,7 +213,7 @@ impl Diagnostic {
         let in_call = events_rate / calls_rate;
         if self.csv {
             return format!(
-                "{},{},{},{},{memory:.3},{:.3},{:.2},{:.2},{running},{}\n",
+                "{},{},{},{},{memory:.3},{:.3},{:.2},{:.2},{},{running},{}\n",
                 metrics::local_timestamp(metrics::now_millis()),
                 rate(events_rate),
                 rate(calls_rate),
@@ -144,6 +221,7 @@ impl Diagnostic {
                 state.peak_memory,
                 cpu * 100.0,
                 state.peak_cpu * 100.0,
+                isolate.csv(),
                 // The live events that the C++ tool counts only in its builds with metrics, and so prints as 0.
                 0
             );
@@ -158,6 +236,7 @@ impl Diagnostic {
              \x20 Peak memory usage              : {:.3} (MByte)\n\
              \x20 Current CPU usage              : {:.2} %\n\
              \x20 Peak CPU usage                 : {:.2} %\n\
+             {}\
              \x20 Running time                   : {running}\n\
              {separator}\n",
             metrics::platform_info(),
@@ -167,6 +246,7 @@ impl Diagnostic {
             state.peak_memory,
             cpu * 100.0,
             state.peak_cpu * 100.0,
+            isolate.table(),
         )
     }
 }
@@ -213,6 +293,9 @@ pub fn run(args: &Parsed) -> Result<(), Box<dyn Error>> {
         .with_name(&format!("{}Tool-Feed", INFO.name))
         .build()?;
     let subscription = Arc::new(endpoint.get_feed().create_subscription_with_types(&types)?);
+    // The first call prepares the sources of the statistics and may take some milliseconds: keep it out of the first
+    // measurement.
+    let _ = system::get_runtime_statistics();
     let diagnostic = Arc::new(Diagnostic::new(args.has(Arg::CpuUsageByCore), csv));
     {
         let diagnostic = Arc::clone(&diagnostic);
@@ -278,13 +361,22 @@ mod tests {
         assert_eq!(rate(12.345), "12.35");
     }
 
+    /// The statistics of an isolate with every value given: 37.5 MByte of heap, one young collection of 32 ms.
+    const ISOLATE: IsolateStats = IsolateStats {
+        heap_used_bytes: Some(39_321_600),
+        young_gc_count: Some(1),
+        full_gc_count: Some(0),
+        young_gc_time: Some(Duration::from_millis(32)),
+        full_gc_time: Some(Duration::ZERO),
+    };
+
     #[test]
     fn a_table_of_the_measurements() {
         let diagnostic = Diagnostic::new(false, false);
         diagnostic.add_call(10);
         diagnostic.add_call(30);
         std::thread::sleep(Duration::from_millis(50));
-        let table = diagnostic.measure();
+        let table = diagnostic.measure_with(ISOLATE);
         let lines: Vec<&str> = table.lines().collect();
         assert_eq!(lines[0], "");
         assert_eq!(lines[1], metrics::platform_info());
@@ -298,14 +390,46 @@ mod tests {
             lines[6].ends_with(" (MByte)") && !lines[6].contains(": 0.000"),
             "{table}"
         );
-        assert!(
-            lines[10].starts_with("  Running time                   : 00:00:00"),
+        assert!(lines[9].starts_with("  Peak CPU usage                 : "), "{table}");
+        assert_eq!(
+            lines[10], "  Isolate heap used              : 37.500 (MByte)",
             "{table}"
         );
-        assert_eq!(lines[11], "-".repeat(52));
-        assert_eq!(lines.len(), 12, "{table}");
+        assert_eq!(lines[11], "  Isolate GC count (young/full)  : 1 / 0", "{table}");
+        assert_eq!(lines[12], "  Isolate GC time (young/full)   : 32 ms / 0 ms", "{table}");
+        assert!(
+            lines[13].starts_with("  Running time                   : 00:00:00"),
+            "{table}"
+        );
+        assert_eq!(lines[14], "-".repeat(52));
+        assert_eq!(lines.len(), 15, "{table}");
         // The counters start again from zero.
-        assert!(diagnostic.measure().contains(": 0.00 (events/s)"));
+        assert!(diagnostic.measure_with(ISOLATE).contains(": 0.00 (events/s)"));
+    }
+
+    #[test]
+    fn isolate_values_not_given_are_not_available() {
+        // A failed call gives the defaults too.
+        assert_eq!(
+            IsolateStats::default().table(),
+            "  Isolate heap used              : n/a\n\
+             \x20 Isolate GC count (young/full)  : n/a / n/a\n\
+             \x20 Isolate GC time (young/full)   : n/a / n/a\n"
+        );
+        let partial = IsolateStats {
+            heap_used_bytes: Some(1024 * 1024),
+            young_gc_count: Some(12_345),
+            young_gc_time: Some(Duration::from_millis(1_234)),
+            ..IsolateStats::default()
+        };
+        assert_eq!(
+            partial.table(),
+            "  Isolate heap used              : 1.000 (MByte)\n\
+             \x20 Isolate GC count (young/full)  : 12345 / n/a\n\
+             \x20 Isolate GC time (young/full)   : 1234 ms / n/a\n"
+        );
+        assert_eq!(partial.csv(), "1.000,12345,,1234,");
+        assert_eq!(IsolateStats::default().csv(), ",,,,");
     }
 
     #[test]
@@ -313,11 +437,22 @@ mod tests {
         let diagnostic = Diagnostic::new(true, true);
         diagnostic.add_call(3);
         std::thread::sleep(Duration::from_millis(20));
-        let line = diagnostic.measure();
+        let line = diagnostic.measure_with(ISOLATE);
         let fields: Vec<&str> = line.trim_end().split(',').collect();
-        assert_eq!(fields.len(), CSV_HEADER.split(',').count(), "{line}");
+        let header: Vec<&str> = CSV_HEADER.split(',').collect();
+        assert_eq!(fields.len(), header.len(), "{line}");
         assert_eq!(fields[3], "3.00", "{line}");
-        assert!(fields[8].starts_with("00:00:00."), "{line}");
+        assert_eq!(header[8], "Isolate heap used [MByte]");
+        assert_eq!(fields[8..13], ["37.500", "1", "0", "32", "0"], "{line}");
+        assert_eq!(header[13], "Running time");
+        assert!(fields[13].starts_with("00:00:00."), "{line}");
+        assert_eq!(header[14], "Entity.Event");
+        assert_eq!(fields[14], "0", "{line}");
+
+        let line = diagnostic.measure_with(IsolateStats::default());
+        let fields: Vec<&str> = line.trim_end().split(',').collect();
+        assert_eq!(fields.len(), header.len(), "{line}");
+        assert_eq!(fields[8..13], ["", "", "", "", ""], "{line}");
     }
 
     #[test]
