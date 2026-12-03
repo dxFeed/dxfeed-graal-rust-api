@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 #[path = "build/retry.rs"]
 mod retry;
 
-const SDK_VERSION: &str = "3.19.0";
+const SDK_VERSION: &str = "3.20.0";
 const LIB_NAME: &str = "DxFeedGraalNativeSdk";
 const SDK_DIR_VAR: &str = "DXFEED_GRAAL_SDK_DIR";
 /// An absolute directory where downloaded archives are kept across builds; unset or empty means no cache.
@@ -28,7 +28,7 @@ const SHA256_OVERRIDE_VAR: &str = "DXFEED_GRAAL_SDK_SHA256";
 
 /// SHA-256 of every `*.h` at the SDK root (see `headers_digest`). The committed bindings were generated from these
 /// headers, so an SDK with other headers must not be linked.
-const HEADERS_SHA256: &str = "cf2accb37d6f1aa3d4e5570120431e4a9aa837c29c319237773f2ab3a9179991";
+const HEADERS_SHA256: &str = "3b96ff29e90a569fc5be92880a1ee532675a6b807662c624a354c7b34c2ad285";
 
 /// Supported targets: (`target_os`, `target_arch`, `target_env`, archive platform, archive SHA-256).
 const PLATFORMS: &[(&str, &str, &str, &str, &str)] = &[
@@ -37,35 +37,35 @@ const PLATFORMS: &[(&str, &str, &str, &str, &str)] = &[
         "x86_64",
         "msvc",
         "amd64-windows",
-        "6b42c8663956c2e39f334f9efaa0a3a1cd4d979c0dd9b03b0874ccfa63a1995f",
+        "3b91aaa3f4067c4aabb3f7f2fe8123ded43bf67c10d6364226acbcd7b713fba9",
     ),
     (
         "linux",
         "x86_64",
         "gnu",
         "amd64-linux",
-        "03a62e732defc22e0724ba1e776cdc80e2d25650b7f3602965ac10f4730e4b25",
+        "e25b24a8255efbbb9d5b46c7dc6fba1d53a177b353301682ad705b46ecae153a",
     ),
     (
         "linux",
         "aarch64",
         "gnu",
         "aarch64-linux",
-        "5fb2c19c15ad70f731b6875fadb9505e81104fc1cffdf33761a9f1bc5f870ea5",
+        "0238ccd3755509d049e5536f3e185fb98926684eab97d64e587f4dd9db40daf2",
     ),
     (
         "macos",
         "x86_64",
         "",
         "x86_64-osx",
-        "f4f68ef8cbe3333c5987cb8fdcdb48a1b1c41dc2f557838e539b3df8ebb54f4d",
+        "0550a81d9d49696bb8c982b7416143a2dd26763fe823cf93606fb9d4776f7deb",
     ),
     (
         "macos",
         "aarch64",
         "",
         "aarch64-osx",
-        "ae64ac996faec2612e202be33cdb5711ad2b96082c6ba8759675ef33ea796bdd",
+        "6fbf39da2eec26fe78a0e64bd048909da2137873c50ae853494e09725c4be6d2",
     ),
 ];
 

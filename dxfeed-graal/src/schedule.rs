@@ -8,7 +8,7 @@
 //! use dxfeed_graal::schedule::{Schedule, SessionFilter};
 //!
 //! let schedule = Schedule::get_instance_by_definition(
-//!     "NewYorkETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)",
+//!     "CustomETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)",
 //! )?;
 //! let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64;
 //! let session = schedule.get_nearest_session_by_time(now, SessionFilter::Trading)?;
@@ -313,7 +313,7 @@ macro_rules! java_object {
 ///
 /// Times are in milliseconds since the Unix epoch. A schedule comes from the trading hours of a profile, such as
 /// `NewYorkETH()`, or from a definition, such as
-/// `NewYorkETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)`; the defaults
+/// `CustomETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)`; the defaults
 /// give the venues, holidays and short days that definitions refer to, and [`set_defaults`](Self::set_defaults)
 /// or [`download_defaults`](Self::download_defaults) update them.
 pub struct Schedule {
@@ -1039,7 +1039,7 @@ type SessionPredicate = dyn Fn(&Session) -> bool + Send + Sync;
 /// use dxfeed_graal::schedule::{CustomDayFilter, Schedule};
 ///
 /// let schedule = Schedule::get_instance_by_definition(
-///     "NewYorkETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)",
+///     "CustomETH(name=US ETH;tz=America/New_York;td=12345;de=+0000;0=p04000930r09301600a16002000)",
 /// )?;
 /// // The trading Mondays of an odd day of the month.
 /// let filter = CustomDayFilter::with_predicate(CustomDayFilter::MONDAY, None, None, Some(true), |day| {

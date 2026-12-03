@@ -1,7 +1,8 @@
 //! Safe Rust API for dxFeed market data over the dxFeed Graal Native SDK.
 //!
-//! The API follows Semantic Versioning (see [Stability](#stability)). It covers the dxFeed Java API 3.358 wherever the
-//! SDK exports it; the README lists the Java members that wait for their wrappers or for new SDK exports.
+//! The API follows Semantic Versioning (see [Stability](#stability)). It covers the dxFeed Java API 3.359 (whose public
+//! API is that of 3.358) wherever the SDK exports it; the README lists the Java members that wait for their wrappers or
+//! for new SDK exports.
 //!
 //! The names follow the dxFeed Java API: [`DXEndpoint`], [`DXFeed`], [`DXFeedSubscription`], [`DXPublisher`], with
 //! methods in snake case: `addEventListener` is [`add_event_listener`](DXFeedSubscription::add_event_listener) and

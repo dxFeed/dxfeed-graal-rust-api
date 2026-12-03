@@ -40,7 +40,8 @@ impl DXPublisher {
     }
 
     /// Publishes `events`. The endpoint's own feed receives them for the symbols it is subscribed to; a connected
-    /// publisher endpoint also sends them to remote subscribers. Events without subscribers are dropped.
+    /// publisher endpoint also sends them to remote subscribers. Events without subscribers are dropped. If the
+    /// endpoint is closed, the events are dropped silently and the call returns `Ok`, as in Java.
     ///
     /// Fails with [`Error::InvalidArgument`](crate::Error::InvalidArgument), publishing nothing, when a string holds a
     /// NUL byte or an exchange code does not fit a Java `char`; with [`Error::Java`](crate::Error::Java) when the SDK
