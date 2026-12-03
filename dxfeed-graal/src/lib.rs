@@ -234,6 +234,8 @@ pub mod ipf;
 mod isolate;
 mod listener;
 pub mod logging;
+#[cfg(feature = "experimental")]
+mod login_handler;
 pub mod model;
 mod observable;
 pub mod ondemand;
@@ -265,6 +267,8 @@ pub use error_manager::{ErrorInfo, ErrorManager};
 pub use event::{Event, EventKind, EventRef, EventType, Events, SubscriptionItem};
 pub use executor::{Executor, ManualExecutor};
 pub use feed::DXFeed;
+#[cfg(feature = "experimental")]
+pub use login_handler::{LoginHandler, LoginRequest};
 pub use observable::{Observable, ObservableSubscription, ObservableSubscriptionChangeListener};
 pub use promise::{AnyOf, AnyOfFuture, Promise, PromiseFuture, PromiseResult, Promises};
 pub use publisher::DXPublisher;

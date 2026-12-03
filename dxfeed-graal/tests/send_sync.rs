@@ -72,3 +72,11 @@ fn the_models_are_send_and_sync() {
     send_sync::<MarketDepthModel<Order>>();
     send_sync::<OrderBookModel>();
 }
+
+#[cfg(feature = "experimental")]
+#[test]
+fn the_login_handlers_are_send_and_sync() {
+    use dxfeed_graal::{LoginHandler, LoginRequest};
+    send_sync::<LoginHandler>();
+    send_sync::<LoginRequest>();
+}

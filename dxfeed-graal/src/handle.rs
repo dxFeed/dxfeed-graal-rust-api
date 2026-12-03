@@ -88,6 +88,10 @@ sdk_handle!(
     sys::dxfg_v4_message_connector_t,
     #[cfg(feature = "experimental")]
     sys::dxfg_v4_message_connector_listener_t,
+    #[cfg(feature = "experimental")]
+    sys::dxfg_v4_login_handler_t,
+    #[cfg(feature = "experimental")]
+    sys::dxfg_v4_login_request_t,
     sys::dxfg_v4_input_stream_t,
     sys::dxfg_v4_price_increments_t,
     sys::dxfg_v4_additional_underlyings_t,
