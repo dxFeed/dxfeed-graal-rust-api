@@ -53,6 +53,12 @@ impl Tools {
     ///
     /// Returns [`Error::InvalidArgument`](crate::Error::InvalidArgument) for an argument with a NUL byte, before
     /// anything runs.
+    ///
+    /// `connect` with a tape (`-t <file>`) and the stream or history contract (`-c stream`, `-c history`) drops the
+    /// oldest records it has not written yet when the tape falls behind the incoming data, and goes on: the drops show
+    /// only in the log, as "records skipped" lines and a non-zero `Dropped:` in the statistics of `-s`. A text tape
+    /// (`[format=text]`) falls behind at a much lower rate than with the Java QDS tools; record a fast feed to a binary
+    /// tape, or with the Java QDS tools, and check the log for skipped records.
     pub fn main<S: AsRef<str>>(args: &[S]) -> Result<()> {
         let args = args
             .iter()

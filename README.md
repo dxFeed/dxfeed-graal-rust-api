@@ -13,7 +13,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 [![Release](https://img.shields.io/github/v/release/dxFeed/dxfeed-graal-rust-api?include_prereleases)](https://github.com/dxFeed/dxfeed-graal-rust-api/releases)
 [![Crates.io](https://img.shields.io/crates/v/dxfeed-graal)](https://crates.io/crates/dxfeed-graal)
 [![docs.rs](https://img.shields.io/docsrs/dxfeed-graal)](https://docs.rs/dxfeed-graal)
-![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.19.0-yellow)
+![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.20.0-yellow)
 ![Platform](https://img.shields.io/badge/platform-win--x64%20%7C%20linux--x64%20%7C%20linux--aarch64%20%7C%20osx--x64%20%7C%20osx--aarch64-lightgrey)
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B-blueviolet)
 [![License](https://img.shields.io/badge/license-MPL--2.0-orange)](LICENSE)
@@ -162,10 +162,10 @@ the executables of an application (see [Running and Deployment](#running-and-dep
 
 ### Getting the SDK
 
-The build script of `dxfeed-graal-sys` gets SDK 3.19.0 in one of these ways:
+The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
 
 - `DXFEED_GRAAL_SDK_DIR` names an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip` from the
-  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.19.0)). Use it for offline builds.
+  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.20.0)). Use it for offline builds.
 - Otherwise the default feature `download` fetches that archive from GitHub and checks its pinned SHA-256. The download
   honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the operating system's
   certificate store. A timeout, a failed connection or an HTTP 429 or 5xx response is retried, three attempts in all.
@@ -263,7 +263,7 @@ fn main() -> dxfeed_graal::Result<()> {
 <br>
 
 ```
-I 261106 172639.536 [main] QDFactory - Using QDS-3.358, (C) Devexperts
+I 261106 172639.536 [main] QDFactory - Using QDS-3.359, (C) Devexperts
 I 261106 172639.563 [main] QDFactory - Using scheme com.dxfeed.api.impl.DXFeedScheme JFhzUYbcPr_gDabkoYd4_S0tWsvvKpzBmiN2aRCDnkY
 I 261106 172639.606 [main] MARS - Started JVM self-monitoring
 I 261106 172639.636 [main] MonitoredQDEndpoint - qdrst with collectors [Ticker, Stream, History]
@@ -570,7 +570,10 @@ options:
 - [x] [NetTest](tools/src/net_test.rs) publishes generated Trade, TimeAndSale or Quote events (`p`) or receives them and
   reports the end-to-end lag (`c`), printing the statistics lines of the QD tool NetTest, as the NetTest of the C API
   does; see [NetTest](#nettest) below
-- [x] [Qds](tools/src/qds.rs) collection of tools ported from the Java qds-tools
+- [x] [Qds](tools/src/qds.rs) collection of tools ported from the Java qds-tools. `connect` with a tape and the
+  stream or history contract (`Qds "connect <address> Quote AAPL -c stream -t quotes.txt"`) drops the oldest records it
+  has not written yet when the tape falls behind, with only "records skipped" lines and a `Dropped:` counter in the
+  log; a text tape falls behind much sooner than with the Java tools, so record a fast feed to a binary tape
 - [x] [Help](tools/src/help.rs) shows the help screens of the tools and the help articles
 
 Each [release](https://github.com/dxFeed/dxfeed-graal-rust-api/releases) has the Tools and Samples archives of every
@@ -788,10 +791,10 @@ builds against the public API.
 
 ## Current State
 
-Version 1.0 covers the dxFeed Java API 3.358 wherever the SDK exports it. Deprecated Java members are left out, and
-`PriceLevelService.getCandles` and `PriceLevelCandle` wait for SDK exports. The few items that the SDK still marks
-experimental are behind the cargo feature `experimental` (see [Other Features](#other-features)) and outside the
-promise of [Stability](#stability).
+The API covers the dxFeed Java API 3.359, whose public API is the same as that of 3.358, wherever the SDK exports it.
+Deprecated Java members are left out, and `PriceLevelService.getCandles` and `PriceLevelCandle` wait for SDK exports.
+The few items that the SDK still marks experimental are behind the cargo feature `experimental` (see
+[Other Features](#other-features)) and outside the promise of [Stability](#stability).
 
 ### Endpoint Roles
 
