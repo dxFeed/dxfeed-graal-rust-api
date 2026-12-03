@@ -180,13 +180,15 @@ pub fn main(args: &[String]) -> ExitCode {
         }
         None => None,
     };
-    let pool = match symbols::build_symbol_pool(&options) {
-        Ok(pool) => {
-            if let Some(warning) = &pool.warning {
-                eprintln!("NetTest: warning: {warning}");
-            }
-            pool
-        }
+    let pool = symbols::build_symbol_pool(&options);
+    if let Some(warning) = pool.as_ref().ok().and_then(|pool| pool.warning.as_deref()) {
+        eprintln!("NetTest: warning: {warning}");
+    }
+    if let Some(warning) = options.tape_warning() {
+        eprintln!("NetTest: warning: {warning}");
+    }
+    let pool = match pool {
+        Ok(pool) => pool,
         Err(error) => return failed_before_run(error),
     };
     // A signal before the endpoints start: the summary of the empty run, without the endpoints.
@@ -265,11 +267,12 @@ fn read_runtime() -> RuntimeSample {
         .unwrap_or_default()
 }
 
-/// Creates the endpoint of the role with `dxscheme.nanoTime` on its builder.
+/// Creates the endpoint of the role with `dxscheme.nanoTime` and the other properties for the builders on its builder.
 fn build_endpoint(name: &str, options: &Options) -> Result<DXEndpoint, String> {
     DXEndpoint::new_builder()
         .with_role(options.role())
         .with_name(name)
+        .with_properties(options.builder_properties())
         .with_property(DXEndpoint::DXSCHEME_NANO_TIME_PROPERTY, options.nano_time())
         .build()
         .map_err(|error| format!("cannot create the endpoint {name}: {error}"))
@@ -348,7 +351,8 @@ fn close(instances: &[Instance]) {
 }
 
 /// Starts the instances, runs the generators and the reporter until the stop, the duration or a failed publish, then
-/// joins the threads (the generators first, then the reporter with the last statistics) and closes the endpoints.
+/// joins the threads (the generators first, then the reporter with the last statistics), waits until the endpoints
+/// have processed what was published and closes them.
 fn run(
     options: &Options,
     symbols: &Symbols,
@@ -463,9 +467,18 @@ fn run(
     });
     // The report is taken before the endpoints close: a closed connector reads 0 for its records.
     let ended = now_epoch_nanos();
+    // A tape keeps what it has not written yet in the buffer of its connector, so the endpoints are waited for before
+    // the close; after the end of the run, so that the wait is outside its time and its rates.
+    let mut error = failure.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for instance in &instances {
+        if let Err(wait_error) = instance.endpoint.await_processed() {
+            error.get_or_insert_with(|| {
+                format!("cannot wait until the publisher has processed its records: {wait_error}")
+            });
+        }
+    }
     let connectors = connector_summaries(instances.iter().map(|instance| &instance.endpoint));
     close(&instances);
-    let error = failure.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
     let status = match (&error, signalled.load(Ordering::SeqCst)) {
         (Some(_), _) => Status::Error,
         (None, true) => Status::StoppedBySignal,

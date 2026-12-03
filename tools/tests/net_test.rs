@@ -1392,3 +1392,82 @@ fn a_second_tool_on_a_taken_metrics_port_fails_the_start_with_the_error_status()
     assert_eq!(summary["error"], error.as_str());
     assert_eq!(summary["intervals"], serde_json::json!([]));
 }
+
+/// The last Trade line of a text tape in its last 4096 bytes, split into its fields.
+fn last_trade_of_tape(file: &str) -> Option<Vec<String>> {
+    use std::io::{Seek, SeekFrom};
+    let mut tape = std::fs::File::open(file).unwrap_or_else(|error| panic!("no tape file {file}: {error}"));
+    let size = tape.metadata().unwrap().len();
+    tape.seek(SeekFrom::Start(size.saturating_sub(4096))).unwrap();
+    let mut tail = Vec::new();
+    tape.read_to_end(&mut tail).unwrap();
+    String::from_utf8_lossy(&tail)
+        .lines()
+        .rev()
+        .filter(|line| line.starts_with("Trade\t"))
+        .map(|line| line.split('\t').map(str::to_owned).collect::<Vec<_>>())
+        .find(|fields| fields.len() > 4)
+}
+
+/// The tape: the `-D` properties reach the builder of the stream role (without `dxfeed.wildcard.enable` the tape stays
+/// empty), and the tool waits until the tape has written its buffer before it closes the endpoint, so the last record
+/// in the tape is the last published one. With `--reuse` the publisher is faster than the tape, so the buffer is full
+/// at the stop. The records of one generator carry the sequence 0, 1, 2, ..., so the sequence of the last Trade line
+/// is the published records minus 1.
+#[test]
+fn a_tape_of_the_stream_publisher_has_every_published_record() {
+    let directory = TempDir::new("tape-stream");
+    let (tape, file) = (directory.file("tape.txt"), directory.file("summary.json"));
+    let outcome = run(&[
+        "p",
+        &format!("tape:{tape}[format=text]"),
+        "--role",
+        "STREAM_PUBLISHER",
+        "-S",
+        "10",
+        "--reuse",
+        "--duration",
+        "250ms",
+        "-Ddxfeed.wildcard.enable=true",
+        "-Dcom.devexperts.qd.impl.matrix.Agent.MaxBufferSize=100000",
+        "--summary",
+        &file,
+    ]);
+    assert_eq!(outcome.code(), Some(0), "{outcome:#?}");
+    assert!(!outcome.stderr.contains("warning: the tape"), "{outcome:#?}");
+    let summary = read_summary(&file);
+    assert_eq!(summary["status"], "ok", "{summary}");
+    let records = summary["records"].as_i64().unwrap();
+    assert!(records > 0, "{summary}");
+    let last = last_trade_of_tape(&tape).unwrap_or_else(|| panic!("the tape {tape} ends without a Trade line"));
+    let sequence = last[4]
+        .split_once(':')
+        .and_then(|(_, sequence)| sequence.parse::<i64>().ok())
+        .unwrap_or_else(|| panic!("no sequence in the Trade line {last:?}"));
+    assert_eq!(
+        sequence,
+        records - 1,
+        "the tape lost the records published before the stop: {last:?}"
+    );
+}
+
+#[test]
+fn a_tape_of_the_role_publisher_prints_the_warning_and_runs() {
+    let directory = TempDir::new("tape-publisher");
+    let tape = directory.file("tape.txt");
+    let outcome = run(&[
+        "p",
+        &format!("tape:{tape}[format=text]"),
+        "-S",
+        "10",
+        "-r",
+        "*/5k",
+        "--duration",
+        "250ms",
+        "-Ddxfeed.wildcard.enable=true",
+    ]);
+    assert_eq!(outcome.code(), Some(0), "{outcome:#?}");
+    let warning = "NetTest: warning: the tape of the role PUBLISHER drops the oldest records when it falls behind the \
+                   publisher; --role STREAM_PUBLISHER (or -c stream) slows the publisher down instead\n";
+    assert_eq!(outcome.stderr.matches(warning).count(), 1, "{outcome:#?}");
+}

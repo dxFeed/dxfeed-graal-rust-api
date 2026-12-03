@@ -55,7 +55,8 @@ pub const OPTION_LINES: &[&str] = &[
     "                       serve /metrics in the Prometheus text format; the host defaults to",
     "                       127.0.0.1, port 0 takes a free port",
     "  -D<key>=<value>      set a system property before the first endpoint is created",
-    "                       (dxscheme.nanoTime also goes to the builder of every endpoint, default true)",
+    "                       (dxscheme.nanoTime also goes to the builder of every endpoint, default true;",
+    "                       with a STREAM_* role every property does, as those endpoints do not read them)",
     "  -Xmx<size>, -Xms<size>, -Xmn<size>, -Xss<size>",
     "                       the maximum, initial and young generation heap sizes and the thread stack size of the",
     "                       isolate (512m, 1g)",
@@ -274,11 +275,41 @@ impl Options {
     pub fn is_nano_time_on(&self) -> bool {
         self.nano_time().eq_ignore_ascii_case("true")
     }
+
+    /// The `-D` properties for the endpoint builders, in the order of the command line: all of them with a `STREAM_*`
+    /// role, whose endpoints do not read the system properties (QD reads them for `PUBLISHER` and `FEED` only), none
+    /// with the others. `dxscheme.nanoTime` is left out, as [`nano_time`](Self::nano_time) goes to every builder; a
+    /// builder ignores the properties it does not support.
+    pub fn builder_properties(&self) -> impl Iterator<Item = (&str, &str)> {
+        let stream = matches!(self.role(), Role::StreamPublisher | Role::StreamFeed);
+        self.properties
+            .iter()
+            .filter(move |(key, _)| stream && key != NANO_TIME_PROPERTY)
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+    }
+
+    /// The warning of `p` with the role `PUBLISHER` and a tape in the address, whose buffer drops the oldest records
+    /// when the tape falls behind the publisher.
+    pub fn tape_warning(&self) -> Option<&'static str> {
+        (self.mode == Mode::Producer && self.role() == Role::Publisher && has_tape_address(&self.address)).then_some(
+            "the tape of the role PUBLISHER drops the oldest records when it falls behind the publisher; \
+             --role STREAM_PUBLISHER (or -c stream) slows the publisher down instead",
+        )
+    }
 }
 
 /// Whether the address makes an endpoint listen (it starts with `:`).
 pub fn is_server_address(address: &str) -> bool {
     address.starts_with(':')
+}
+
+/// Whether the address has a tape connector: `tape:` at its start or after a `(` of a multiple address.
+pub fn has_tape_address(address: &str) -> bool {
+    const TAPE: &str = "tape:";
+    address.starts_with(TAPE)
+        || address
+            .match_indices('(')
+            .any(|(open, _)| address[open + 1..].starts_with(TAPE))
 }
 
 fn is_digits(text: &str) -> bool {
@@ -1011,6 +1042,50 @@ mod tests {
             ("no".to_owned(), false)
         );
         assert_eq!(nano(&["-Ddxscheme.nanoTime=tru"]), ("tru".to_owned(), false));
+    }
+
+    #[test]
+    fn the_stream_roles_take_the_properties_on_their_builders() {
+        let builder = |args: &[&str]| {
+            let mut all = args.to_vec();
+            all.extend_from_slice(&["-S", "1", "-Da=1", "-Ddxscheme.nanoTime=false", "-Db=2", "-Da=3"]);
+            let parsed = options(&all);
+            let properties: Vec<(String, String)> = parsed
+                .builder_properties()
+                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .collect();
+            properties
+        };
+        let all: Vec<(String, String)> = [("a", "1"), ("b", "2"), ("a", "3")]
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        assert_eq!(builder(&["p", ":7000", "-c", "stream"]), all);
+        assert_eq!(builder(&["p", ":7000", "--role", "STREAM_PUBLISHER"]), all);
+        assert_eq!(builder(&["c", "127.0.0.1:7000"]), all);
+        assert_eq!(builder(&["p", ":7000"]), []);
+        assert_eq!(builder(&["c", "127.0.0.1:7000", "-c", "ticker"]), []);
+    }
+
+    #[test]
+    fn a_tape_of_the_role_publisher_gives_the_warning() {
+        let warning = |args: &[&str]| {
+            let mut all = args.to_vec();
+            all.extend_from_slice(&["-S", "1"]);
+            options(&all).tape_warning()
+        };
+        let expected = Some(
+            "the tape of the role PUBLISHER drops the oldest records when it falls behind the publisher; \
+             --role STREAM_PUBLISHER (or -c stream) slows the publisher down instead",
+        );
+        assert_eq!(warning(&["p", "tape:out.txt[format=text]"]), expected);
+        assert_eq!(warning(&["p", "(:7000)(tape:out.bin)"]), expected);
+        assert_eq!(warning(&["p", "tape:out.bin", "-c", "ticker"]), expected);
+        assert_eq!(warning(&["p", "tape:out.bin", "-c", "stream"]), None);
+        assert_eq!(warning(&["p", "tape:out.bin", "--role", "STREAM_PUBLISHER"]), None);
+        assert_eq!(warning(&["p", ":7000"]), None);
+        assert_eq!(warning(&["p", "(:7000)(127.0.0.1:7001)"]), None);
+        assert_eq!(warning(&["c", "file:tape:x"]), None);
     }
 
     #[test]

@@ -616,6 +616,18 @@ SIGBREAK on Windows) once its isolate is up: a signal while the symbols are read
 `stopped_by_signal` before the endpoints start, and a second signal ends the process at once, by the default action of
 the signal, without the last block and the summary.
 
+At the end `p` waits until its endpoints have processed what was published and only then closes them, so a tape
+(`tape:<file>`, with `-Ddxfeed.wildcard.enable=true`) gets the records still in its buffer. With the role `PUBLISHER`
+the buffer of the tape drops its oldest records when the tape falls behind, and `p` prints a warning at the start; with
+`--role STREAM_PUBLISHER` (or `-c stream`) the publishing call waits for room instead, so the tape has every record:
+
+```shell
+target/release/Tools NetTest p "tape:trades.txt[format=text]" -c stream -S 10 --duration 1s -Ddxfeed.wildcard.enable=true
+```
+
+The endpoints of the roles `STREAM_PUBLISHER` and `STREAM_FEED` do not read the system properties, so with those roles
+the `-D` properties of the command line also go to the builder of every endpoint.
+
 The SDK archive ships the kit of the specification in `docs/wrapper-guide/nettest/`. Its `monitoring/` has a Prometheus
 configuration and a Grafana dashboard that watch the metrics of a run while it goes: list the `--metrics-port` addresses
 of the tools in `targets.json`. The tool updates the connector and runtime values once per `-s` period, so keep the
@@ -646,6 +658,8 @@ The tool has no differences from `nettest/1`. The choices the specification leav
   connection and connector values are those of the last reporter tick, so a scrape never calls into the isolate. The
   server speaks HTTP/1.0, one request at a time, and reads a request head of at most 8192 bytes within 2 seconds. An
   IPv6 host of `--metrics-port` is printed in brackets, as a URL writes it: `http://[::1]:9100/metrics`.
+- The stop of `p`: the tool waits for a publishing call in progress, which with `STREAM_PUBLISHER` may wait for room in
+  a full buffer, and never interrupts it, as the Rust API cannot interrupt a call into the isolate.
 - A test hook: the environment variable `DXFG_NETTEST_WATCHDOG=<ms after a record>,<ms after the connection>`
   shortens the watchdog of `c` for tests; it is not part of the usage.
 
