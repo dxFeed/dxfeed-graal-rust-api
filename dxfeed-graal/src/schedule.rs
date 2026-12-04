@@ -27,8 +27,8 @@ use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, Result, c_string};
 use crate::handle::{Handle, SdkHandle};
-use crate::ipf::InstrumentProfile;
 use crate::ipf::profile::take_string;
+use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::{self, CallbackScope, call};
 use crate::time_zone::TimeZone;
 
@@ -405,9 +405,46 @@ impl Schedule {
     pub fn get_trading_venues(profile: &InstrumentProfile) -> Result<Vec<String>> {
         let mut profile = profile.to_sys()?;
         let p = &raw mut profile.data;
-        let mut list = ptr::null_mut();
         // SAFETY: the profile data is live; the out-pointer is valid for writes.
-        call(|t| unsafe { sys::dxfg_v4_Schedule_getTradingVenues(t, p, &mut list) })?;
+        Schedule::venues(|t, out| unsafe { sys::dxfg_v4_Schedule_getTradingVenues(t, p, out) })
+    }
+
+    /// The default schedule of the profile of a handle, as [`get_instance`](Self::get_instance) gives it, without
+    /// copying the profile (`getInstance(InstrumentProfile)`).
+    #[doc(alias = "getInstance")]
+    pub fn get_instance_by_profile_handle(profile: &InstrumentProfileHandle) -> Result<Self> {
+        let p = profile.as_ptr();
+        // SAFETY: the profile is live; the out-pointer is valid for writes.
+        let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_Schedule_getInstanceByProfileHandle(t, p, out) })?;
+        Ok(Schedule { handle })
+    }
+
+    /// The schedule of the profile of a handle at a trading venue, as
+    /// [`get_instance_with_venue`](Self::get_instance_with_venue) gives it (`getInstance(InstrumentProfile, String)`).
+    #[doc(alias = "getInstance")]
+    pub fn get_instance_by_profile_handle_with_venue(profile: &InstrumentProfileHandle, venue: &str) -> Result<Self> {
+        let venue = c_string(venue, "the venue")?;
+        let p = profile.as_ptr();
+        // SAFETY: the profile and the venue are live; the out-pointer is valid for writes.
+        let handle = Handle::create(|t, out| unsafe {
+            sys::dxfg_v4_Schedule_getInstanceByProfileHandleWithVenue(t, p, venue.as_ptr(), out)
+        })?;
+        Ok(Schedule { handle })
+    }
+
+    /// The trading venues of the profile of a handle, as [`get_trading_venues`](Self::get_trading_venues) gives
+    /// them (`getTradingVenues`).
+    #[doc(alias = "getTradingVenues")]
+    pub fn get_trading_venues_by_profile_handle(profile: &InstrumentProfileHandle) -> Result<Vec<String>> {
+        let p = profile.as_ptr();
+        // SAFETY: the profile is live; the out-pointer is valid for writes.
+        Schedule::venues(|t, out| unsafe { sys::dxfg_v4_Schedule_getTradingVenuesByProfileHandle(t, p, out) })
+    }
+
+    /// Calls an SDK function that gives a list of venues and copies it; NULL gives none.
+    fn venues(f: impl FnOnce(isolate::Thread, *mut *mut sys::dxfg_v4_string_list) -> i32) -> Result<Vec<String>> {
+        let mut list = ptr::null_mut();
+        call(|t| f(t, &mut list))?;
         if list.is_null() {
             return Ok(Vec::new());
         }

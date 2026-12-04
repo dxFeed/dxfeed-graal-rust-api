@@ -8,8 +8,9 @@ use dxfeed_graal_sys as sys;
 use crate::AuthToken;
 use crate::error::{Error, JavaException, Result, c_string};
 use crate::handle::Handle;
-use crate::ipf::InstrumentProfile;
 use crate::ipf::profile::take_string;
+use crate::ipf::profile_handle::take_handles;
+use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::call;
 
 /// Reads instrument profiles in the Instrument Profile Format from files and URLs (`InstrumentProfileReader`).
@@ -19,6 +20,9 @@ use crate::isolate::call;
 /// [`read_from_file_with_credentials`](Self::read_from_file_with_credentials) or
 /// [`read_from_file_with_token`](Self::read_from_file_with_token). [`read_from_bytes`](Self::read_from_bytes) reads
 /// data that is already in memory.
+///
+/// Each read copies the profiles into [`InstrumentProfile`] values; its `_as_handles` variant keeps them in the SDK
+/// and gives [`InstrumentProfileHandle`]s, which is several times faster on large files.
 ///
 /// As in Java, a reader keeps the last modification time and the completeness of its last read: reads on several
 /// threads at once report those of either, so give each thread a reader of its own.
@@ -139,16 +143,85 @@ impl InstrumentProfileReader {
     #[doc(alias = "read")]
     pub fn read_from_bytes(&self, bytes: &[u8], address: &str) -> Result<Vec<InstrumentProfile>> {
         let address = c_string(address, "the address")?;
-        let size = i32::try_from(bytes.len())
-            .map_err(|_| Error::InvalidArgument(format!("{} bytes do not fit in a Java array", bytes.len())))?;
-        let stream = Handle::create(|t, out| {
-            // SAFETY: `bytes` has `size` bytes, which the SDK copies; the out-pointer is valid for writes.
-            unsafe { sys::dxfg_v4_ByteArrayInputStream_new(t, bytes.as_ptr().cast(), size, out) }
-        })?;
+        let stream = byte_stream(bytes)?;
         let (r, stream) = (self.handle.as_ptr(), stream.as_ptr());
         self.read(|t, out| {
             // SAFETY: the reader, the stream and the address are live; the out-pointer is valid for writes.
             unsafe { sys::dxfg_v4_InstrumentProfileReader_readWithAddress(t, r, stream, address.as_ptr(), out) }
+        })
+    }
+
+    /// Reads the profiles from an address, as [`read_from_file`](Self::read_from_file) does, and keeps them in the
+    /// SDK: it gives their handles instead of copies (`readFromFile`).
+    #[doc(alias = "readFromFile")]
+    pub fn read_from_file_as_handles(&self, address: &str) -> Result<Vec<InstrumentProfileHandle>> {
+        let address = c_string(address, "the address")?;
+        let r = self.handle.as_ptr();
+        read_handles(|t, out| {
+            // SAFETY: the reader and the address are live; the out-pointer is valid for writes.
+            unsafe { sys::dxfg_v4_InstrumentProfileReader_readFromFileAsHandles(t, r, address.as_ptr(), out) }
+        })
+    }
+
+    /// Reads the profiles as [`read_from_file_with_credentials`](Self::read_from_file_with_credentials) does and
+    /// gives their handles (`readFromFile`).
+    #[doc(alias = "readFromFile")]
+    pub fn read_from_file_with_credentials_as_handles(
+        &self,
+        address: &str,
+        user: &str,
+        password: &str,
+    ) -> Result<Vec<InstrumentProfileHandle>> {
+        let address = c_string(address, "the address")?;
+        let user = c_string(user, "the user")?;
+        let password = c_string(password, "the password")?;
+        let r = self.handle.as_ptr();
+        read_handles(|t, out| {
+            // SAFETY: the reader and the strings are live; the out-pointer is valid for writes.
+            unsafe {
+                sys::dxfg_v4_InstrumentProfileReader_readFromFileWithUserAndPasswordAsHandles(
+                    t,
+                    r,
+                    address.as_ptr(),
+                    user.as_ptr(),
+                    password.as_ptr(),
+                    out,
+                )
+            }
+        })
+    }
+
+    /// Reads the profiles as [`read_from_file_with_token`](Self::read_from_file_with_token) does and gives their
+    /// handles (`readFromFile(String, AuthToken)`).
+    #[doc(alias = "readFromFile")]
+    pub fn read_from_file_with_token_as_handles(
+        &self,
+        address: &str,
+        token: &AuthToken,
+    ) -> Result<Vec<InstrumentProfileHandle>> {
+        let address = c_string(address, "the address")?;
+        let token = token.to_sdk()?;
+        let (r, token) = (self.handle.as_ptr(), token.as_ptr());
+        read_handles(|t, out| {
+            // SAFETY: the reader, the address and the token are live; the out-pointer is valid for writes.
+            unsafe {
+                sys::dxfg_v4_InstrumentProfileReader_readFromFileWithTokenAsHandles(t, r, address.as_ptr(), token, out)
+            }
+        })
+    }
+
+    /// Reads the profiles from data in memory as [`read_from_bytes`](Self::read_from_bytes) does and gives their
+    /// handles (`read(InputStream, String)`).
+    #[doc(alias = "read")]
+    pub fn read_from_bytes_as_handles(&self, bytes: &[u8], address: &str) -> Result<Vec<InstrumentProfileHandle>> {
+        let address = c_string(address, "the address")?;
+        let stream = byte_stream(bytes)?;
+        let (r, stream) = (self.handle.as_ptr(), stream.as_ptr());
+        read_handles(|t, out| {
+            // SAFETY: the reader, the stream and the address are live; the out-pointer is valid for writes.
+            unsafe {
+                sys::dxfg_v4_InstrumentProfileReader_readWithAddressAsHandles(t, r, stream, address.as_ptr(), out)
+            }
         })
     }
 
@@ -170,6 +243,29 @@ impl InstrumentProfileReader {
         );
         profiles
     }
+}
+
+/// A Java input stream over a copy of `bytes`.
+fn byte_stream(bytes: &[u8]) -> Result<Handle<sys::dxfg_v4_input_stream_t>> {
+    let size = i32::try_from(bytes.len())
+        .map_err(|_| Error::InvalidArgument(format!("{} bytes do not fit in a Java array", bytes.len())))?;
+    Handle::create(|t, out| {
+        // SAFETY: `bytes` has `size` bytes, which the SDK copies; the out-pointer is valid for writes.
+        unsafe { sys::dxfg_v4_ByteArrayInputStream_new(t, bytes.as_ptr().cast(), size, out) }
+    })
+}
+
+/// Calls a read function of the SDK that gives a list of handles, and takes them.
+fn read_handles(
+    f: impl FnOnce(crate::isolate::Thread, *mut *mut sys::dxfg_v4_instrument_profile_list) -> i32,
+) -> Result<Vec<InstrumentProfileHandle>> {
+    let mut list = ptr::null_mut();
+    call(|t| f(t, &mut list))?;
+    if list.is_null() {
+        return Err(Error::Java(JavaException::null_result()));
+    }
+    // SAFETY: the SDK filled the list, which is ours with its handles.
+    unsafe { take_handles("InstrumentProfileReader", list) }
 }
 
 /// Copies the profiles of an SDK list.
