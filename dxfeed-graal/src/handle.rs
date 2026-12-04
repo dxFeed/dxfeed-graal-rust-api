@@ -59,6 +59,7 @@ sdk_handle!(
     sys::dxfg_v4_endpoint_state_change_listener_t,
     sys::dxfg_v4_observable_subscription_t,
     sys::dxfg_v4_observable_subscription_change_listener_t,
+    sys::dxfg_v4_instrument_profile_t,
     sys::dxfg_v4_instrument_profile_reader_t,
     sys::dxfg_v4_instrument_profile_custom_fields_t,
     sys::dxfg_v4_ipf_collector_t,

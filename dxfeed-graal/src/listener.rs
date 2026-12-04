@@ -18,8 +18,7 @@ use crate::error::{Error, Result};
 use crate::event::EventRef;
 use crate::event::{Events, IndexedEventSource};
 use crate::handle::{Handle, SdkHandle};
-use crate::ipf::InstrumentProfile;
-use crate::ipf::live::ConnectionState;
+use crate::ipf::live::{ConnectionState, UpdateIterator};
 use crate::isolate::{self, CallbackScope};
 #[cfg(feature = "experimental")]
 use crate::login_handler::LoginRequest;
@@ -38,7 +37,7 @@ pub(crate) type StateClosure = dyn FnMut(State, State) + Send;
 pub(crate) type ChangeClosure = dyn ObservableSubscriptionChangeListener;
 
 /// The closure of an update listener of an instrument profile collector.
-pub(crate) type UpdateClosure = dyn FnMut(&[InstrumentProfile]) + Send;
+pub(crate) type UpdateClosure = dyn FnMut(UpdateIterator<'_>) + Send;
 
 /// The closure of a property change listener of an on-demand service.
 pub(crate) type PropertyClosure = dyn FnMut(Option<&str>, PropertyValue, PropertyValue) + Send;
@@ -722,10 +721,8 @@ unsafe extern "C" fn update_trampoline(
             "InstrumentProfileCollector",
             "an instrument profile update listener",
             Nested::Warn,
-            |closure| match crate::ipf::live::collect(profiles) {
-                Ok(profiles) => closure(&profiles),
-                Err(e) => crate::ErrorManager::report_error("InstrumentProfileCollector", &e),
-            },
+            // SAFETY: as above, the iterator lives during the call.
+            |closure| closure(UpdateIterator::new(profiles)),
         )
     };
 }

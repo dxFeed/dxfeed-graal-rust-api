@@ -7,8 +7,9 @@ use std::sync::Arc;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result, c_string};
-use crate::ipf::InstrumentProfile;
 use crate::ipf::profile::SysProfileList;
+use crate::ipf::profile_handle::HandleList;
+use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::call;
 
 /// Writes instrument profiles in the Instrument Profile Format to files and memory (`InstrumentProfileWriter`).
@@ -22,6 +23,9 @@ use crate::isolate::call;
 ///
 /// [`InstrumentProfileReader`](crate::ipf::InstrumentProfileReader) reads the data back, except gzip data in a zip
 /// entry, such as that of `profiles.ipf.gz.zip`: as in Java, the reader takes the entry for plain text.
+///
+/// The `write_handles` methods write [`InstrumentProfileHandle`]s, the profiles kept in the SDK, without copying
+/// them.
 ///
 /// ```no_run
 /// use dxfeed_graal::ipf::{InstrumentProfileReader, InstrumentProfileWriter};
@@ -79,23 +83,70 @@ impl InstrumentProfileWriter {
         call(|t| unsafe {
             sys::dxfg_v4_InstrumentProfileWriter_writeToBytes(t, name.as_ptr(), &profiles.list, &mut bytes)
         })?;
-        if bytes.is_null() {
-            return Err(Error::Java(JavaException::null_result()));
-        }
-        // SAFETY: the SDK filled the list, which has `size` bytes, or none and maybe a NULL array.
-        let copy = unsafe {
-            let list = &*bytes;
-            if list.elements.is_null() || list.size <= 0 {
-                Vec::new()
-            } else {
-                std::slice::from_raw_parts(list.elements.cast::<u8>(), list.size as usize).to_vec()
-            }
-        };
-        // SAFETY: the list is ours to release once; nothing uses it afterwards.
-        crate::error_manager::report_release(
-            "InstrumentProfileWriter",
-            call(|t| unsafe { sys::dxfg_v4_byte_list_release(t, bytes) }),
-        );
-        Ok(copy)
+        // SAFETY: the SDK filled the list or left NULL.
+        unsafe { take_bytes(bytes) }
     }
+
+    /// Writes the profiles of `profiles` to `file` as [`write_to_file`](Self::write_to_file) does, without copying
+    /// them out of the SDK (`writeToFile`).
+    #[doc(alias = "writeToFile")]
+    pub fn write_handles_to_file(&self, file: &str, profiles: &[InstrumentProfileHandle]) -> Result<()> {
+        let file = c_string(file, "the file")?;
+        let profiles = HandleList::new(profiles)?;
+        // SAFETY: the file name, the list and its handles are live; the SDK only reads them.
+        call(|t| unsafe { sys::dxfg_v4_InstrumentProfileWriter_writeHandlesToFile(t, file.as_ptr(), &profiles.list) })
+    }
+
+    /// Writes the profiles of `profiles` to `out` as [`write`](Self::write) does (`write(OutputStream, String,
+    /// List)`).
+    pub fn write_handles<W: Write + ?Sized>(
+        &self,
+        out: &mut W,
+        name: &str,
+        profiles: &[InstrumentProfileHandle],
+    ) -> Result<()> {
+        let bytes = self.write_handles_to_bytes(name, profiles)?;
+        out.write_all(&bytes).map_err(|e| Error::Io(Arc::new(e)))
+    }
+
+    /// The bytes of a file named `name` with the profiles of `profiles`, as
+    /// [`write_to_bytes`](Self::write_to_bytes) gives them.
+    pub fn write_handles_to_bytes(&self, name: &str, profiles: &[InstrumentProfileHandle]) -> Result<Vec<u8>> {
+        let name = c_string(name, "the name")?;
+        let profiles = HandleList::new(profiles)?;
+        let mut bytes = ptr::null_mut();
+        // SAFETY: the name, the list and its handles are live, the SDK only reads them; the out-pointer is valid for
+        // writes.
+        call(|t| unsafe {
+            sys::dxfg_v4_InstrumentProfileWriter_writeHandlesToBytes(t, name.as_ptr(), &profiles.list, &mut bytes)
+        })?;
+        // SAFETY: the SDK filled the list or left NULL.
+        unsafe { take_bytes(bytes) }
+    }
+}
+
+/// Copies and releases a list of bytes that the SDK wrote.
+///
+/// # Safety
+///
+/// `bytes` must be NULL or a live list that the caller owns.
+unsafe fn take_bytes(bytes: *mut sys::dxfg_v4_byte_list) -> Result<Vec<u8>> {
+    if bytes.is_null() {
+        return Err(Error::Java(JavaException::null_result()));
+    }
+    // SAFETY: the SDK filled the list, which has `size` bytes, or none and maybe a NULL array.
+    let copy = unsafe {
+        let list = &*bytes;
+        if list.elements.is_null() || list.size <= 0 {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(list.elements.cast::<u8>(), list.size as usize).to_vec()
+        }
+    };
+    // SAFETY: the list is ours to release once; nothing uses it afterwards.
+    crate::error_manager::report_release(
+        "InstrumentProfileWriter",
+        call(|t| unsafe { sys::dxfg_v4_byte_list_release(t, bytes) }),
+    );
+    Ok(copy)
 }

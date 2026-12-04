@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::marker::PhantomData;
 use std::ptr;
 use std::sync::Arc;
 
@@ -10,10 +11,11 @@ use dxfeed_graal_sys as sys;
 use crate::error::{Error, JavaException, Result, list_size};
 use crate::executor::Executor;
 use crate::handle::Handle;
-use crate::ipf::InstrumentProfile;
 use crate::ipf::profile::SysProfileList;
+use crate::ipf::profile_handle::HandleList;
+use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::{self, call};
-use crate::listener::{UpdateListener, UpdateListeners};
+use crate::listener::{UpdateClosure, UpdateListener, UpdateListeners};
 use crate::subscription::ListenerId;
 
 /// A tag of a generation of profiles: [`update_instrument_profiles`] marks profiles with it, and
@@ -66,6 +68,9 @@ impl fmt::Debug for Generation {
 /// An [`InstrumentProfileConnection`](super::InstrumentProfileConnection) fills it from a file or a service; a
 /// collector can also be updated directly. Profiles of the type [`REMOVED`](InstrumentProfile::REMOVED) remove
 /// instruments. Clones share the collector.
+///
+/// The methods with handles in their names take and give [`InstrumentProfileHandle`]s, the Java profiles that the
+/// collector stores, instead of copies.
 #[derive(Clone)]
 pub struct InstrumentProfileCollector {
     state: Arc<CollectorState>,
@@ -149,6 +154,37 @@ impl InstrumentProfileCollector {
         })
     }
 
+    /// Adds or replaces the profile of a handle, as [`update_instrument_profile`](Self::update_instrument_profile)
+    /// does (`updateInstrumentProfile`).
+    ///
+    /// The collector stores the Java profile itself, not a copy: do not modify it afterwards, through this handle or
+    /// another one.
+    #[doc(alias = "updateInstrumentProfile")]
+    pub fn update_instrument_profile_handle(&self, profile: &InstrumentProfileHandle) -> Result<()> {
+        let (c, p) = (self.as_ptr(), profile.as_ptr());
+        // SAFETY: the collector and the profile are live.
+        call(|t| unsafe { sys::dxfg_v4_InstrumentProfileCollector_updateInstrumentProfileHandle(t, c, p) })
+    }
+
+    /// Updates the profiles of several handles at once, as
+    /// [`update_instrument_profiles`](Self::update_instrument_profiles) does (`updateInstrumentProfiles`).
+    ///
+    /// The collector stores the Java profiles themselves, not copies: do not modify them afterwards.
+    #[doc(alias = "updateInstrumentProfiles")]
+    pub fn update_instrument_profile_handles(
+        &self,
+        profiles: &[InstrumentProfileHandle],
+        generation: Option<&Generation>,
+    ) -> Result<()> {
+        let mut profiles = HandleList::new(profiles)?;
+        let generation = generation.map_or(ptr::null_mut(), |g| g.handle.as_ptr());
+        let c = self.as_ptr();
+        // SAFETY: the collector, the list, its handles and the tag are live; the SDK only reads them.
+        call(|t| unsafe {
+            sys::dxfg_v4_InstrumentProfileCollector_updateInstrumentProfileHandles(t, c, &mut profiles.list, generation)
+        })
+    }
+
     /// Removes the profiles tagged with one of `generations` and tells the listeners of the removals
     /// (`removeGenerations`). The profiles without a tag stay. Its time grows with the number of the profiles in the
     /// collector: call it sparingly.
@@ -195,6 +231,19 @@ impl InstrumentProfileCollector {
         unsafe { collect(view.as_ptr()) }
     }
 
+    /// The handles of the profiles in the collector, as [`view`](Self::view) gives them, without copies (`view`).
+    ///
+    /// They are the Java profiles that the collector stores: read them, but do not modify them; modify a
+    /// [`copy`](InstrumentProfileHandle::copy) and update the collector with it.
+    #[doc(alias = "view")]
+    pub fn view_as_handles(&self) -> Result<Vec<InstrumentProfileHandle>> {
+        let c = self.as_ptr();
+        // SAFETY: the collector is live and the out-pointer is valid for writes.
+        let view = Handle::create(|t, out| unsafe { sys::dxfg_v4_InstrumentProfileCollector_view(t, c, out) })?;
+        // SAFETY: the iterator is live.
+        unsafe { collect_handles(view.as_ptr()) }
+    }
+
     /// Adds a listener of the updates and returns its id (`addUpdateListener`).
     ///
     /// The listener is called first with every profile in the collector, then with the profiles that changed,
@@ -205,8 +254,35 @@ impl InstrumentProfileCollector {
         &self,
         listener: impl FnMut(&[InstrumentProfile]) + Send + 'static,
     ) -> Result<ListenerId> {
+        let mut listener = listener;
+        self.add_listener(Box::new(move |profiles: UpdateIterator<'_>| {
+            match profiles.profiles() {
+                Ok(profiles) => listener(&profiles),
+                Err(e) => crate::ErrorManager::report_error("InstrumentProfileCollector", &e),
+            }
+        }))
+    }
+
+    /// Adds a listener of the updates that gets the handles of the profiles instead of copies, and returns its id
+    /// (`addUpdateListener`); it is called as with [`add_update_listener`](Self::add_update_listener).
+    ///
+    /// The handles are of the Java profiles that the collector stores: read them, but do not modify them. They are
+    /// released after the call; [`copy`](InstrumentProfileHandle::copy) a profile to keep it.
+    #[doc(alias = "addUpdateListener")]
+    pub fn add_update_listener_as_handles(
+        &self,
+        listener: impl FnMut(&[InstrumentProfileHandle]) + Send + 'static,
+    ) -> Result<ListenerId> {
+        let mut listener = listener;
+        self.add_listener(Box::new(move |profiles: UpdateIterator<'_>| match profiles.handles() {
+            Ok(profiles) => listener(&profiles),
+            Err(e) => crate::ErrorManager::report_error("InstrumentProfileCollector", &e),
+        }))
+    }
+
+    fn add_listener(&self, closure: Box<UpdateClosure>) -> Result<ListenerId> {
         let c = self.as_ptr();
-        self.state.listeners.add(UpdateListener::new(Box::new(listener))?, |l| {
+        self.state.listeners.add(UpdateListener::new(closure)?, |l| {
             // SAFETY: the collector and the listener are live.
             call(|t| unsafe { sys::dxfg_v4_InstrumentProfileCollector_addUpdateListener(t, c, l) })
         })
@@ -225,18 +301,75 @@ impl InstrumentProfileCollector {
     }
 }
 
+/// The profiles of an update, given to an update listener during its call.
+pub(crate) struct UpdateIterator<'a> {
+    iterator: *mut sys::dxfg_v4_iterable_ip_t,
+    _call: PhantomData<&'a mut sys::dxfg_v4_iterable_ip_t>,
+}
+
+impl UpdateIterator<'_> {
+    /// # Safety
+    ///
+    /// `iterator` must be live while the value lives.
+    pub(crate) unsafe fn new(iterator: *mut sys::dxfg_v4_iterable_ip_t) -> Self {
+        UpdateIterator {
+            iterator,
+            _call: PhantomData,
+        }
+    }
+
+    /// Copies the profiles.
+    fn profiles(self) -> Result<Vec<InstrumentProfile>> {
+        // SAFETY: the iterator is live while `self` lives.
+        unsafe { collect(self.iterator) }
+    }
+
+    /// Takes the handles of the profiles.
+    fn handles(self) -> Result<Vec<InstrumentProfileHandle>> {
+        // SAFETY: the iterator is live while `self` lives.
+        unsafe { collect_handles(self.iterator) }
+    }
+}
+
+/// Whether an SDK iterator has a next profile.
+///
+/// # Safety
+///
+/// `iterator` must be live.
+unsafe fn has_next(iterator: *mut sys::dxfg_v4_iterable_ip_t) -> Result<bool> {
+    let mut has_next = 0;
+    // SAFETY: the caller guarantees the iterator is live; the out-pointer is valid for writes.
+    call(|t| unsafe { sys::dxfg_v4_Iterable_InstrumentProfile_hasNext(t, iterator, &mut has_next) })?;
+    Ok(has_next != 0)
+}
+
+/// Takes the handles of the profiles left in an SDK iterator.
+///
+/// # Safety
+///
+/// `iterator` must be live.
+unsafe fn collect_handles(iterator: *mut sys::dxfg_v4_iterable_ip_t) -> Result<Vec<InstrumentProfileHandle>> {
+    let mut profiles = Vec::new();
+    // SAFETY: the caller guarantees the iterator is live.
+    while unsafe { has_next(iterator) }? {
+        // SAFETY: as above; the out-pointer is valid for writes.
+        let handle =
+            Handle::create(|t, out| unsafe { sys::dxfg_v4_Iterable_InstrumentProfile_nextHandle(t, iterator, out) })?;
+        profiles.push(InstrumentProfileHandle::from_handle(handle));
+    }
+    Ok(profiles)
+}
+
 /// Copies the profiles left in an SDK iterator.
 ///
 /// # Safety
 ///
 /// `iterator` must be live.
-pub(crate) unsafe fn collect(iterator: *mut sys::dxfg_v4_iterable_ip_t) -> Result<Vec<InstrumentProfile>> {
+unsafe fn collect(iterator: *mut sys::dxfg_v4_iterable_ip_t) -> Result<Vec<InstrumentProfile>> {
     let mut profiles = Vec::new();
     loop {
-        let mut has_next = 0;
-        // SAFETY: the iterator is live and the out-pointer is valid for writes.
-        call(|t| unsafe { sys::dxfg_v4_Iterable_InstrumentProfile_hasNext(t, iterator, &mut has_next) })?;
-        if has_next == 0 {
+        // SAFETY: the caller guarantees the iterator is live.
+        if !unsafe { has_next(iterator) }? {
             return Ok(profiles);
         }
         let mut data = ptr::null_mut();
