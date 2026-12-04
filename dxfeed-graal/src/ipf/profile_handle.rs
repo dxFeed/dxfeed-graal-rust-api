@@ -26,10 +26,12 @@ use crate::isolate::{self, Thread, call};
 /// profile, [`to_profile`](Self::to_profile) is cheaper. As in Java, a text field that is not set is empty and a
 /// number that is not set is zero; dates are day ids.
 ///
-/// A collector stores the Java objects it is given and gives them back in its view and to its listeners, not copies:
-/// as in Java, do not modify a profile after it was given to a collector, nor one that a collector gave, but modify a
-/// [`copy`](Self::copy) of it. Java's profile is not thread-safe: a profile that two threads use through
-/// different handles must not be modified meanwhile.
+/// A collector stores the Java objects it is given and gives them back in its view and to its listeners, not copies,
+/// and such a profile must not be modified. So the collector takes the handles it is given, and gives
+/// [`CollectedInstrumentProfile`]s and `&InstrumentProfileHandle`s, which can only be read: modify a
+/// [`copy`](Self::copy) instead. Every other handle is the only one of its Java object.
+///
+/// [`CollectedInstrumentProfile`]: crate::ipf::live::CollectedInstrumentProfile
 ///
 /// [`Display`](fmt::Display) gives the type and the symbol, as Java's `toString`: `STOCK AAPL`. Dropping the value
 /// releases the handle; the Java object lives while a collector or another handle refers to it.
@@ -43,9 +45,9 @@ use crate::isolate::{self, Thread, call};
 /// ```no_run
 /// use dxfeed_graal::ipf::{InstrumentProfileReader, InstrumentProfileWriter};
 ///
-/// let mut profiles = InstrumentProfileReader::new()?.read_from_file_as_handles("profiles.ipf.zip")?;
+/// let profiles = InstrumentProfileReader::new()?.read_from_file_as_handles("profiles.ipf.zip")?;
 /// let mut stocks = Vec::new();
-/// for profile in profiles.drain(..) {
+/// for profile in &profiles {
 ///     if profile.get_type()? == "STOCK" {
 ///         stocks.push(profile);
 ///     }
@@ -391,6 +393,15 @@ impl fmt::Display for InstrumentProfileHandle {
     }
 }
 
+/// Lets the writer take handles, references to them and [`CollectedInstrumentProfile`]s alike.
+///
+/// [`CollectedInstrumentProfile`]: crate::ipf::live::CollectedInstrumentProfile
+impl AsRef<InstrumentProfileHandle> for InstrumentProfileHandle {
+    fn as_ref(&self) -> &InstrumentProfileHandle {
+        self
+    }
+}
+
 impl fmt::Debug for InstrumentProfileHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "InstrumentProfileHandle({self})")
@@ -437,8 +448,8 @@ pub(crate) struct HandleList {
 
 impl HandleList {
     /// The list of `profiles`, valid while they live.
-    pub(crate) fn new(profiles: &[InstrumentProfileHandle]) -> Result<Self> {
-        let mut elements: Vec<_> = profiles.iter().map(InstrumentProfileHandle::as_ptr).collect();
+    pub(crate) fn new(profiles: &[impl AsRef<InstrumentProfileHandle>]) -> Result<Self> {
+        let mut elements: Vec<_> = profiles.iter().map(|p| p.as_ref().as_ptr()).collect();
         let list = sys::dxfg_v4_instrument_profile_list {
             size: list_size(elements.len(), "profiles")?,
             elements: if elements.is_empty() {

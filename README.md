@@ -1105,7 +1105,8 @@ the types.
 - [x] `InstrumentProfileHandle` keeps a profile in the SDK as a Java object: the reader, the writer, the collector
   (updates, view and listeners) and the schedule lookups take and give handles next to Rust copies, so a large IPF
   file is read, filtered, written and looked up without copying every profile; reading and writing take a few times
-  less time than with copies
+  less time than with copies. The collector takes the handles it is given and gives read-only ones, so the profiles
+  it stores cannot be modified
 - [x] [OptionChainsBuilder](https://docs.dxfeed.com/dxfeed/api/com/dxfeed/ipf/option/OptionChainsBuilder.html) builds
   option chains ([OptionChainSample](samples/IPF/OptionChainSample/main.rs))
 - [x] The glossary: `PriceIncrements`, `Cfi` and additional underlyings

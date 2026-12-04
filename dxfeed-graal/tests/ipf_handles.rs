@@ -48,8 +48,8 @@ fn expected() -> Vec<InstrumentProfile> {
     vec![stock, option]
 }
 
-fn to_profiles(handles: &[InstrumentProfileHandle]) -> Vec<InstrumentProfile> {
-    handles.iter().map(|h| h.to_profile().unwrap()).collect()
+fn to_profiles(handles: &[impl AsRef<InstrumentProfileHandle>]) -> Vec<InstrumentProfile> {
+    handles.iter().map(|h| h.as_ref().to_profile().unwrap()).collect()
 }
 
 /// `count` profiles, stocks and options in turn, some with a custom field and trading hours.
@@ -114,7 +114,8 @@ fn both_ways(count: usize) {
     let write_copies = start.elapsed();
     let start = Instant::now();
     let mut stock_handles = Vec::new();
-    for handle in handles {
+    // References: the filter keeps the handles in `handles`.
+    for handle in &handles {
         if handle.get_type().unwrap() == "STOCK" {
             stock_handles.push(handle);
         }
@@ -313,7 +314,9 @@ fn the_writer_writes_handles() {
     let mut out = Vec::new();
     writer.write_handles(&mut out, "profiles.ipf", &handles).unwrap();
     assert_eq!(out, writer.write_to_bytes("profiles.ipf", &expected()).unwrap());
-    let empty = writer.write_handles_to_bytes("empty.ipf", &[]).unwrap();
+    let empty = writer
+        .write_handles_to_bytes("empty.ipf", &[] as &[InstrumentProfileHandle])
+        .unwrap();
     assert_eq!(String::from_utf8(empty).unwrap(), "##COMPLETE\r\n");
     assert!(matches!(
         writer.write_handles_to_file("no-such-directory/profiles.ipf", &handles),
@@ -330,13 +333,30 @@ fn the_collector_takes_and_gives_handles() {
         .map(|p| InstrumentProfileHandle::from_profile(p).unwrap())
         .collect();
     collector
-        .update_instrument_profile_handles(&handles, Some(&generation))
+        .update_instrument_profile_handles(handles, Some(&generation))
         .unwrap();
-    drop(handles);
-    let mut view = to_profiles(&collector.view_as_handles().unwrap());
+    let handles = collector.view_as_handles().unwrap();
+    let mut view = to_profiles(&handles);
     // `.AAPL261218C200` sorts before `AAPL`.
     view.sort_by(|a, b| b.symbol.cmp(&a.symbol));
     assert_eq!(view, expected());
+    // The profiles of the collector go to the writer and the schedules as they are.
+    let writer = InstrumentProfileWriter::new();
+    let written = InstrumentProfileReader::new()
+        .unwrap()
+        .read_from_bytes(
+            &writer.write_handles_to_bytes("view.ipf", &handles).unwrap(),
+            "view.ipf",
+        )
+        .unwrap();
+    assert_eq!(written.len(), 2);
+    let stock = handles.iter().find(|p| p.get_symbol().unwrap() == "AAPL").unwrap();
+    assert_eq!(format!("{stock:?}"), "CollectedInstrumentProfile(STOCK AAPL)");
+    assert_eq!(
+        Schedule::get_trading_venues_by_profile_handle(stock).unwrap(),
+        Schedule::get_trading_venues(&stock.to_profile().unwrap()).unwrap()
+    );
+    drop(handles);
     let mut copies = collector.view().unwrap();
     copies.sort_by(|a, b| b.symbol.cmp(&a.symbol));
     assert_eq!(copies, expected());
@@ -358,7 +378,7 @@ fn the_collector_takes_and_gives_handles() {
         .unwrap();
     let mut changed = stock.copy().unwrap();
     changed.set_description("Apple").unwrap();
-    collector.update_instrument_profile_handle(&changed).unwrap();
+    collector.update_instrument_profile_handle(changed).unwrap();
     let update = updates.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(update.len(), 1);
     assert_eq!(update[0].description, "Apple");
@@ -372,7 +392,7 @@ fn the_collector_takes_and_gives_handles() {
         removals[0].is_removed() && removals[0].symbol == ".AAPL261218C200",
         "{removals:?}"
     );
-    collector.update_instrument_profile_handles(&[], None).unwrap();
+    collector.update_instrument_profile_handles([], None).unwrap();
 }
 
 #[test]
