@@ -381,7 +381,7 @@ pub fn package(tag: &str, out: &Path) -> Result<String, String> {
         if !file.is_file() {
             return Err(format!(
                 "{} is missing: build first with cargo build --release --locked -p dxfeed-graal-tools -p \
-                 dxfeed-graal-samples",
+                 dxfeed-graal-samples --features dxfeed-graal-samples/experimental",
                 file.display()
             ));
         }
