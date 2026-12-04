@@ -1,8 +1,8 @@
-//! The masking of the secrets in the texts of the report: logins, passwords, tokens and the user information of an
-//! address.
+//! The masking of the secrets in the texts that the tools print or write: logins, passwords, tokens and the user
+//! information of an address.
 
 /// The text that replaces a secret.
-pub const MASKED: &str = "***";
+const MASKED: &str = "***";
 
 /// The keys whose values are secret, compared in lower case with the last dot-separated segment of a key.
 const SECRET_KEYS: &[&str] = &["login", "user", "username", "auth", "authorization"];

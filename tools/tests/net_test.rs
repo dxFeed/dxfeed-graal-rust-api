@@ -244,6 +244,22 @@ fn an_unknown_flag_is_a_bad_command_line() {
 }
 
 #[test]
+fn an_argument_error_masks_the_password_of_the_address() {
+    let outcome = run(&["p", "me:pa55@127.0.0.1:1[password=s3cr3t]", "extra"]);
+    assert_eq!(outcome.code(), Some(2), "{outcome:#?}");
+    assert!(
+        outcome
+            .stderr
+            .starts_with("NetTest: unexpected argument 'extra' after the address '***@127.0.0.1:1[password=***]'\n"),
+        "{outcome:#?}"
+    );
+    assert!(
+        !outcome.stderr.contains("pa55") && !outcome.stderr.contains("s3cr3t"),
+        "{outcome:#?}"
+    );
+}
+
+#[test]
 fn no_arguments_print_the_usage() {
     let outcome = run(&[]);
     assert_eq!(outcome.code(), Some(2), "{outcome:#?}");
