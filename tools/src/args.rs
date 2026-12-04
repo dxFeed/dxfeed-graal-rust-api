@@ -28,6 +28,12 @@ pub enum Arg {
     DetachListener,
     Interval,
     IgnoreExchanges,
+    #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
+    Compare,
+    #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
+    Duration,
+    #[cfg_attr(not(feature = "experimental"), allow(dead_code))]
+    Report,
     Help,
 }
 
@@ -50,6 +56,9 @@ impl Arg {
             Arg::DetachListener => "detachListener",
             Arg::Interval => "interval",
             Arg::IgnoreExchanges => "ignoreExchanges",
+            Arg::Compare => "compare",
+            Arg::Duration => "duration",
+            Arg::Report => "report",
             Arg::Help => "help",
         }
     }
@@ -77,6 +86,9 @@ impl Arg {
             Arg::DetachListener => ("", "detach-listener"),
             Arg::Interval => ("", "interval"),
             Arg::IgnoreExchanges => ("", "ignore-exchanges"),
+            Arg::Compare => ("", "compare"),
+            Arg::Duration => ("", "duration"),
+            Arg::Report => ("o", "report"),
             Arg::Help => ("h", "help"),
             _ => ("", ""),
         }
@@ -142,6 +154,13 @@ impl Arg {
             Arg::Interval => "Measurement interval in seconds.",
             Arg::IgnoreExchanges => {
                 "Comma-separated list of exchange codes (e.g. \"Q,Z\") whose events are not measured."
+            }
+            Arg::Compare => "The second address to diagnose after the first one, with a comparison of the two.",
+            Arg::Duration => {
+                "The time to collect the events of one address, in seconds from 1 to 3600 (10 by default)."
+            }
+            Arg::Report => {
+                "The file to write the report to: the same text as the output, logins, passwords and tokens hidden."
             }
             Arg::Help => "Display this help screen.",
         }
@@ -495,6 +514,8 @@ mod tests {
         assert_eq!(Arg::Symbols.full_name(), "symbols (pos. 2)");
         assert_eq!(Arg::Properties.full_name(), "-p, --properties");
         assert_eq!(Arg::ForceStream.full_name(), "--force-stream");
+        assert_eq!(Arg::Report.full_name(), "-o, --report");
+        assert_eq!(Arg::Compare.full_name(), "--compare");
         assert_eq!(
             required(Arg::QdsArgs).full_help_text(),
             "Required. Represents the arguments passed to the qds-tools."

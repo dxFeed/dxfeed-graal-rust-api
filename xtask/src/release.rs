@@ -381,7 +381,7 @@ pub fn package(tag: &str, out: &Path) -> Result<String, String> {
         if !file.is_file() {
             return Err(format!(
                 "{} is missing: build first with cargo build --release --locked -p dxfeed-graal-tools -p \
-                 dxfeed-graal-samples --features dxfeed-graal-samples/experimental",
+                 dxfeed-graal-samples --features dxfeed-graal-tools/experimental,dxfeed-graal-samples/experimental",
                 file.display()
             ));
         }
@@ -452,6 +452,12 @@ enum Check {
 }
 
 /// Unpacks `archive` into `temp` and runs its check from there, in a working directory outside the archive folder.
+/// Whether the output of `Tools` without arguments is its usage with Diagnose, a tool of the experimental tier, so an
+/// archive built without the experimental tools fails the check.
+fn is_tools_usage(output: &str) -> bool {
+    output.contains("Usage:") && output.contains("\n  Diagnose ")
+}
+
 fn check_archive(archive: &Path, base: &str, temp: &Path, check: Check) -> Result<(), String> {
     let _ = fs::remove_dir_all(temp);
     let work = temp.join("work");
@@ -469,7 +475,7 @@ fn check_archive(archive: &Path, base: &str, temp: &Path, check: Check) -> Resul
     let (succeeded, output) = run_sanitized(&exe, &work)?;
     let ok = succeeded
         && match check {
-            Check::Tools => output.contains("Usage:"),
+            Check::Tools => is_tools_usage(&output),
             Check::Sample => fs::read_to_string(work.join(CHECK_SAMPLE_OUTPUT_FILE))
                 .is_ok_and(|text| text.contains(CHECK_SAMPLE_OUTPUT)),
         };
@@ -510,6 +516,14 @@ fn run(command: &mut Command) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tools_usage_needs_diagnose() {
+        let usage = "Usage:\n  Tools <tool> [...]\n\nWhere:\n\n  Connect      Connects.\n";
+        assert!(!is_tools_usage(usage));
+        assert!(is_tools_usage(&format!("{usage}  Diagnose     Checks.\n")));
+        assert!(!is_tools_usage("  Diagnose     Checks.\n"));
+    }
 
     #[test]
     fn release_tags_are_parsed() {
