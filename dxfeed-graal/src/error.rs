@@ -30,6 +30,9 @@ pub enum Error {
     /// A Rust output failed, e.g. the writer given to
     /// [`InstrumentProfileWriter::write`](crate::ipf::InstrumentProfileWriter::write).
     Io(Arc<std::io::Error>),
+    /// The tape writer failed ([`tape`](crate::tape), with the cargo feature `experimental`).
+    #[cfg(feature = "experimental")]
+    Tape(crate::tape::TapeError),
 }
 
 impl fmt::Display for Error {
@@ -43,6 +46,8 @@ impl fmt::Display for Error {
             Error::Timeout => f.write_str("the wait timed out"),
             Error::IsolateCreated => f.write_str("the isolate has already been created"),
             Error::Io(_) => f.write_str("the output failed"),
+            #[cfg(feature = "experimental")]
+            Error::Tape(e) => e.fmt(f),
         }
     }
 }

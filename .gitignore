@@ -2,5 +2,7 @@
 /.idea
 # Written by WriteTapeFileSample.
 WriteTapeFile.out.txt
+# Written by TapeWriterSample.
+TapeWriter.out.txt
 # Written by ConvertTapeFileSample.
 ConvertTapeFile.out

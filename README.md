@@ -183,7 +183,8 @@ experimental functions, which matches `system::ADVANCED_REVISION` for the librar
 The cargo feature `experimental`, off by default, adds the wrappers of the experimental tier of the SDK: the feed
 filters (`feed_filter`), the ready signal of the event queues (`set_ready_signal`) and the event peek of the time
 series transaction models (`with_event_peek`), the connector listener and the connection errors (see
-[Message Connectors](#message-connectors)). They may change in a minor release of the SDK.
+[Message Connectors](#message-connectors)), the login handlers and the tape writer (`tape`). They may change in a minor
+release of the SDK.
 The cargo feature `stream`, off by default, implements the `futures_core::Stream` trait for the event streams (see
 [Async](#async)).
 On docs.rs (`DOCS_RS` set) nothing is downloaded or linked.
@@ -440,6 +441,40 @@ the background when it is dropped from a callback of the SDK).
 
 The [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs) shows the whole cycle offline, against a local
 publisher that requires a login and rotates its password.
+
+### Tape Writer
+
+With the cargo feature `experimental`, the module `tape` writes QD tapes, binary or text, with the tape writer of the
+SDK: native code that writes the records of the default dxFeed scheme without an endpoint and without the isolate, the
+same bytes that QD writes for the same records and batches. A tape written so reads back through a `file:` address, as
+any QD tape. The records and fields are those of QD (`Quote`, `BidPrice`), not events: `TapeRecord::find` finds a
+record, `TapeRecord::fields` lists its fields with their serial types, and a `TapeWriter` numbers the fields of a
+record with `find_fields`.
+
+```rust
+use dxfeed_graal::event::EventFlags;
+use dxfeed_graal::tape::{TapeRecord, TapeWriter};
+
+fn main() -> dxfeed_graal::Result<()> {
+    let quote = TapeRecord::find("Quote").expect("the scheme has Quote");
+    let mut writer = TapeWriter::open("quotes.qds[format=binary,time=none]")?;
+    let fields = writer.find_fields(quote, &["BidPrice", "AskPrice"])?;
+    writer.write_record(quote, "AAPL", EventFlags::empty(), 0, |writer| {
+        writer.set_double(fields[0], 189.5)?;
+        writer.set_double(fields[1], 189.52)
+    })?;
+    writer.end_batch()?;
+    writer.close()?;
+    Ok(())
+}
+```
+
+A record is written by calls (`begin_record`, the setters, `end_record`, and `end_batch` at the end of a batch) or in
+a batch (`write_batch` with `BatchRecord`s); the two ways make the same bytes and mix on a writer. A call that fails
+inside a record makes `end_record` drop that record and return its first error (`write_record` begins a record, runs the
+setters and ends it even after a failed setter); an error of the file is sticky and
+`close` returns it. Compressed and split tapes and the records `Message` and `Configuration` are not supported. The
+[TapeWriterSample](samples/File/TapeWriterSample/main.rs) writes quotes both ways.
 
 ### System Properties
 
@@ -812,6 +847,9 @@ cd samples/API/PrintQuoteEventsSample
   demonstrates how to read events from a tape file
 - [x] [WriteTapeFileSample](samples/File/WriteTapeFileSample/main.rs)
   demonstrates how to write events to a tape file
+- [x] [TapeWriterSample](samples/File/TapeWriterSample/main.rs)
+  demonstrates how to write QD records to a tape file with the tape writer of the SDK, without an endpoint (cargo
+  feature `experimental`: `cargo run --features experimental --bin TapeWriterSample`)
 
 ### IPF
 
@@ -1061,5 +1099,5 @@ the types.
   qds-tools runner
 - [x] With the cargo feature `experimental`: feed filters (`DXFeedFilter`, its builder and its tracker with
   listeners), the ready signal of the event queues (an `eventfd` or a Windows event), the event peek of
-  `TimeSeriesTxModel`, the message connector listener, the last connection errors and the
-  [login handlers](#login-handlers) (`LoginHandler`)
+  `TimeSeriesTxModel`, the message connector listener, the last connection errors, the
+  [login handlers](#login-handlers) (`LoginHandler`) and the [tape writer](#tape-writer) (`tape::TapeWriter`)
