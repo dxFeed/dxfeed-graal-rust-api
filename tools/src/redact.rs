@@ -85,6 +85,11 @@ fn key_before(bytes: &[u8], i: usize) -> &[u8] {
 }
 
 fn is_secret_key(key: &[u8]) -> bool {
+    // A property or an option of a command line: `-Duser=me`, `--login=me`.
+    let key = match key.strip_prefix(b"-D") {
+        Some(property) => property,
+        None => &key[key.iter().take_while(|&&c| c == b'-').count()..],
+    };
     if key.is_empty() {
         return false;
     }
@@ -195,6 +200,8 @@ mod tests {
             ("dxfeed.password = s3cr3t", "dxfeed.password = ***"),
             ("user\t=\tme, x", "user\t=\t***, x"),
             ("api_key=a x-api-key=b", "api_key=*** x-api-key=***"),
+            ("-Duser=me -Dlogin=me", "-Duser=*** -Dlogin=***"),
+            ("--login=me -Dauth=x", "--login=*** -Dauth=***"),
         ] {
             assert_eq!(redact(text), expected, "{text}");
         }
@@ -208,6 +215,7 @@ mod tests {
             "user@host:7300",
             "no secrets here",
             "=x",
+            "-D=x -Dname=x --=x",
             "Ünïcode@host:1 ü=ü",
         ] {
             assert_eq!(redact(text), text);

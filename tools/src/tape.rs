@@ -51,7 +51,7 @@ pub fn tape(
         if publisher.publish_events(&events).is_err() {
             for event in &events {
                 if let Err(error) = publisher.publish_events(std::slice::from_ref(event)) {
-                    eprintln!("{error}");
+                    eprintln!("{}", crate::redact::redact(&error.to_string()));
                 }
             }
         }
