@@ -220,7 +220,7 @@ fn check_bytes_of_qd(options: &str, name: &str) {
 /// Asserts that the tape of the writer has the bytes of the tape of QD. On some builds of the SDK, QD names the
 /// versions of its other modules after its own in the header (`QDS-3.359+file-UNKNOWN`), and the writer names only its
 /// own; then the tapes have the same bytes after the version and differ in front of it only in the lengths of a binary
-/// header.
+/// header and their encodings.
 fn assert_same_tape(actual: &[u8], expected: &[u8]) {
     if actual == expected {
         return;
@@ -250,13 +250,37 @@ fn assert_same_tape(actual: &[u8], expected: &[u8]) {
         "the tapes differ in more than the modules of the version of QD:{}",
         shown()
     );
-    assert_eq!(at, qd_at, "the headers differ in front of the version:{}", shown());
-    let lengths = actual[..at]
-        .iter()
-        .zip(&expected[..qd_at])
-        .filter(|(a, b)| a != b)
-        .count();
-    assert!(lengths <= 2, "the headers differ in front of the version:{}", shown());
+    // In front of the version: the same bytes from the magic DXP3 on. A binary tape has the length of the version just
+    // in front of it, and the length of the header message and its type in front of the magic; the lengths may differ
+    // and so may their encodings.
+    let (head, qd_head) = (&actual[..at], &expected[..qd_at]);
+    let differ = || {
+        format!(
+            "the headers differ in front of the version:\n  writer: {head:02X?}\n      QD: {qd_head:02X?}{}",
+            shown()
+        )
+    };
+    let magic = |bytes: &[u8]| bytes.windows(4).position(|window| window == b"DXP3");
+    let (Some(magic_at), Some(qd_magic_at)) = (magic(head), magic(qd_head)) else {
+        panic!("{}", differ());
+    };
+    let binary = head.last() != Some(&b'=');
+    let version_length = usize::from(binary);
+    assert!(
+        head[magic_at..head.len() - version_length] == qd_head[qd_magic_at..qd_head.len() - version_length],
+        "{}",
+        differ()
+    );
+    if binary {
+        // The type of the message, the last byte in front of the magic.
+        assert!(
+            magic_at > 0 && qd_magic_at > 0 && head[magic_at - 1] == qd_head[qd_magic_at - 1],
+            "{}",
+            differ()
+        );
+    } else {
+        assert!(head[..magic_at] == qd_head[..qd_magic_at], "{}", differ());
+    }
 }
 
 #[test]
