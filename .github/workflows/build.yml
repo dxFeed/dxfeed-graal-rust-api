@@ -4,8 +4,8 @@
 name: CI
 
 # The same checks as the local gates (HOW_TO_DEVELOP.md): fmt and rustdoc once, clippy, the tests and the deployment
-# check on every platform of the SDK, a check on the minimum supported Rust version, and a check of the public API
-# against the latest release (cargo-semver-checks).
+# check on every platform of the SDK, the tests with the variants of the SDK, a check on the minimum supported Rust
+# version, and a check of the public API against the latest release (cargo-semver-checks).
 on:
   pull_request:
   push:
@@ -116,6 +116,55 @@ jobs:
         run: cargo test --locked --workspace --release --all-features
 
       # A sample runs outside cargo with only the deployed SDK library next to it.
+      - name: check-deploy
+        run: cargo run --locked -p xtask -- check-deploy
+
+  # The variants of the SDK (DXFEED_GRAAL_SDK_VARIANT): the tests and the deployment check with the oracle archive on
+  # Windows x64 and Linux x64 and with the oracle-g1 archive on Linux x64.
+  sdk-variant:
+    name: ${{ matrix.name }}-${{ matrix.variant }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: win-x64
+            image: windows-2022
+            variant: oracle
+          - name: linux-x64
+            image: ubuntu-24.04
+            variant: oracle
+          - name: linux-x64
+            image: ubuntu-24.04
+            variant: oracle-g1
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 60
+    env:
+      DXFEED_GRAAL_SDK_VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+
+      # Before the build of the variant, which the failed builds would otherwise make the build script run again for.
+      - name: A variant without an archive for the target and an unknown variant fail the build
+        if: matrix.name == 'win-x64'
+        run: |
+          expect_failure() {
+            if output="$(DXFEED_GRAAL_SDK_VARIANT="$1" cargo build --locked -p dxfeed-graal-sys 2>&1)"; then
+              echo "the build with DXFEED_GRAAL_SDK_VARIANT=$1 passed" >&2
+              exit 1
+            fi
+            if ! grep -qF "$2" <<< "$output"; then
+              echo "$output"
+              echo "the build with DXFEED_GRAAL_SDK_VARIANT=$1 failed without \"$2\"" >&2
+              exit 1
+            fi
+          }
+          expect_failure oracle-g1 "has no oracle-g1 archive for x86_64-pc-windows-msvc"
+          expect_failure g1 "unknown DXFEED_GRAAL_SDK_VARIANT=g1"
+
+      - name: test, all features
+        run: cargo test --locked --workspace --all-features
+
       - name: check-deploy
         run: cargo run --locked -p xtask -- check-deploy
 

@@ -335,10 +335,13 @@ fn the_gc_options_reach_the_isolate() {
         "-XX:+PrintGC",
     ]);
     assert_eq!(outcome.code(), Some(0), "{outcome:#?}");
-    assert!(
-        Regex::new(r"GC\([0-9]+\) Pause").unwrap().is_match(&outcome.stderr),
-        "{outcome:#?}"
-    );
+    // The Serial GC logs to stderr; the G1 GC of the oracle-g1 variant of the SDK to stdout.
+    let pause = Regex::new(r"GC\([0-9]+\) Pause").unwrap();
+    let g1 = system::get_build_info(system::build_info::GC)
+        .unwrap()
+        .is_some_and(|gc| gc.contains("G1"));
+    let log = if g1 { &outcome.stdout } else { &outcome.stderr };
+    assert!(pause.is_match(log), "{outcome:#?}");
 }
 
 #[test]

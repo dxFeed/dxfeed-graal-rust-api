@@ -14,4 +14,12 @@ compile_error!("dxfeed-graal-sys supports only 64-bit targets, as the dxFeed Gra
 /// The version of the dxFeed Graal Native SDK these bindings were generated from and the build script links.
 pub const SDK_VERSION: &str = "3.20.0";
 
+/// The variant of the SDK the build script links, from `DXFEED_GRAAL_SDK_VARIANT`:
+///
+/// - `ce`, the default: the regular archive, built by GraalVM Community Edition;
+/// - `oracle`: the `-oracle` archive, built by Oracle GraalVM with `-O3`;
+/// - `oracle-g1`: the `-oracle-g1` archive, the same with the G1 garbage collector;
+/// - `custom`: the SDK in `DXFEED_GRAAL_SDK_DIR`, whatever its variant.
+pub const SDK_VARIANT: &str = env!("DXFEED_GRAAL_SYS_SDK_VARIANT");
+
 include!("bindings.rs");

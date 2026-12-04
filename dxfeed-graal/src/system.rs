@@ -61,8 +61,9 @@ pub fn set_properties<K: AsRef<str>, V: AsRef<str>>(properties: impl IntoIterato
 /// - `-XX:<option>=<value>`, `-XX:+<option>` and `-XX:-<option>` set the options of the runtime.
 ///
 /// An unknown `-XX:` option or a wrong size, such as `-Xmx64q`, makes the creation of the isolate fail: every call of
-/// the SDK then returns [`Error::Graal`], and the isolate prints the reason to `stderr`. An argument with a NUL byte
-/// returns [`Error::InvalidArgument`].
+/// the SDK then returns [`Error::Graal`], and the isolate prints the reason to `stderr`. With the G1 GC of the
+/// `oracle-g1` variant of the SDK ([`dxfeed_graal_sys::SDK_VARIANT`]) a wrong heap size ends the process with that
+/// message instead. An argument with a NUL byte returns [`Error::InvalidArgument`].
 ///
 /// ```no_run
 /// use dxfeed_graal::{DXEndpoint, system};

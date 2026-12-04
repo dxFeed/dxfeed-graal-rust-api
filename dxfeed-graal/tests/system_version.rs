@@ -120,6 +120,20 @@ fn the_build_info_names_the_qds_version_the_runtime_and_the_gc() {
 }
 
 #[test]
+fn the_build_info_tells_the_variant_of_the_sdk() {
+    let value = |key| system::get_build_info(key).unwrap().unwrap_or_default();
+    let (vendor, gc) = (value(system::build_info::VENDOR), value(system::build_info::GC));
+    let (oracle, g1) = match dxfeed_graal_sys::SDK_VARIANT {
+        "ce" => (false, false),
+        "oracle" => (true, false),
+        "oracle-g1" => (true, true),
+        _ => return, // An SDK from DXFEED_GRAAL_SDK_DIR, of any variant.
+    };
+    assert_eq!(vendor.starts_with("Oracle GraalVM"), oracle, "{vendor}");
+    assert_eq!(gc.contains("G1"), g1, "{gc}");
+}
+
+#[test]
 fn an_unknown_build_info_key_has_no_value() {
     assert_eq!(system::get_build_info("no_such_key").unwrap(), None);
     assert_eq!(system::get_build_info("").unwrap(), None);

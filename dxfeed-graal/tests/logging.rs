@@ -216,7 +216,13 @@ fn child_isolate_arguments_apply_before_the_isolate_only() {
 
 #[test]
 fn wrong_isolate_arguments_fail_every_call() {
-    let (_, stderr) = run_child("child_wrong_isolate_arguments_fail_every_call");
+    let scenario = "child_wrong_isolate_arguments_fail_every_call";
+    // With the G1 GC (the oracle-g1 variant of the SDK) a wrong heap size ends the process instead.
+    let stderr = if support::is_g1() {
+        support::run_failing_child(scenario)
+    } else {
+        run_child(scenario).1
+    };
     // GraalVM prints why it rejects the option on every platform, also on macOS x86-64.
     assert!(stderr.contains("64q"), "{stderr}");
 }
