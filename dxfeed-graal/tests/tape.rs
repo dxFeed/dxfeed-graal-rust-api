@@ -214,8 +214,49 @@ fn check_bytes_of_qd(options: &str, name: &str) {
     let actual = std::fs::read(&file).unwrap();
     let _ = std::fs::remove_file(&qd_file);
     let _ = std::fs::remove_file(&file);
-    assert_eq!(String::from_utf8_lossy(&actual), String::from_utf8_lossy(&expected));
-    assert_eq!(actual, expected);
+    assert_same_tape(&actual, &expected);
+}
+
+/// Asserts that the tape of the writer has the bytes of the tape of QD. On some builds of the SDK, QD names the
+/// versions of its other modules after its own in the header (`QDS-3.359+file-UNKNOWN`), and the writer names only its
+/// own; then the tapes have the same bytes after the version and differ in front of it only in the lengths of a binary
+/// header.
+fn assert_same_tape(actual: &[u8], expected: &[u8]) {
+    if actual == expected {
+        return;
+    }
+    let shown = || {
+        format!(
+            "\n  writer: {:?}\n      QD: {:?}",
+            String::from_utf8_lossy(actual),
+            String::from_utf8_lossy(expected)
+        )
+    };
+    let version = tape::qd_version().as_bytes();
+    let find = |bytes: &[u8]| bytes.windows(version.len()).position(|window| window == version);
+    let (Some(at), Some(qd_at)) = (find(actual), find(expected)) else {
+        panic!("a tape does not name the version of QD:{}", shown());
+    };
+    let tail = &actual[at + version.len()..];
+    let qd_rest = &expected[qd_at + version.len()..];
+    assert!(
+        qd_rest.ends_with(tail),
+        "the tapes differ after the version:{}",
+        shown()
+    );
+    let suffix = &qd_rest[..qd_rest.len() - tail.len()];
+    assert!(
+        suffix.first() == Some(&b'+') && suffix.iter().all(|&b| b.is_ascii_graphic()),
+        "the tapes differ in more than the modules of the version of QD:{}",
+        shown()
+    );
+    assert_eq!(at, qd_at, "the headers differ in front of the version:{}", shown());
+    let lengths = actual[..at]
+        .iter()
+        .zip(&expected[..qd_at])
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(lengths <= 2, "the headers differ in front of the version:{}", shown());
 }
 
 #[test]
