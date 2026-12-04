@@ -438,6 +438,9 @@ connection and cannot tell whether it rejected the token, so the closure answers
 token is known to be valid. Dropping the handler frees its name, fails its pending requests and drops the closure (in
 the background when it is dropped from a callback of the SDK).
 
+The [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs) shows the whole cycle offline, against a local
+publisher that requires a login and rotates its password.
+
 ### System Properties
 
 As in the C++ and .NET APIs, the system properties are set when the SDK starts: first from the
@@ -760,6 +763,10 @@ cd samples/API/PrintQuoteEventsSample
   and handle periodic token updates
 - [x] [ConnectSample](samples/API/ConnectSample/main.rs)
   demonstrates how to connect to the endpoint and subscribe to various market events
+- [x] [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs)
+  demonstrates how a login handler gives a connection an auth token whenever the server asks for one, and how to
+  renew the token without a restart; without arguments it starts a local publisher that requires a login, so it runs
+  offline (cargo feature `experimental`: `cargo run --features experimental --bin LoginHandlerSample`)
 - [x] [PrintQuoteEventsSample](samples/API/PrintQuoteEventsSample/main.rs)
   is a simple demonstration of how to subscribe to the `Quote` event, using the `DXFeed` instance singleton and the
   `dxfeed.system.properties` file
