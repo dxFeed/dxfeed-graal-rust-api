@@ -6,7 +6,9 @@
 //!
 //! Without arguments (or with `local`) the sample starts a publisher on a free loopback port that requires a login, so
 //! it runs without a network. The token is the value of an HTTP `Authorization` header, such as `"Bearer <token>"`;
-//! the sample never prints it. Login handlers need the cargo feature `experimental`.
+//! the sample never prints it. A token on the command line is visible to the other processes of the machine and may stay
+//! in the shell history: an application gets it from a token service or a protected file. Login handlers need the cargo
+//! feature `experimental`.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};

@@ -751,7 +751,8 @@ target/release/Tools NetTest c localhost:6666 -S 100 -C 2 -s 1s --duration 5s --
 ```
 
 `--summary <file>` writes the JSON summary `nettest-summary/1` at the end of the run, through `<file>.tmp` and a rename;
-`--metrics-port [<host>:]<port>` serves `GET /metrics` in the Prometheus text format and prints its address in a line
+logins, passwords and tokens in its arguments, addresses and error are masked (`-Ddxfeed.password=***`), as in the
+error texts of the tools. `--metrics-port [<host>:]<port>` serves `GET /metrics` in the Prometheus text format and prints its address in a line
 `{*NetTestMetrics-<name>*}`. The exit code is 0 for a run that ends by `--duration` or by SIGINT and SIGTERM (status
 `ok` or `stopped_by_signal`), 1 for `no_data`, `nano_missing` and `error`, and 2 for a bad command line, an unwritable
 `--summary` path or an option that the isolate rejects, all without a summary. The tool takes SIGINT and SIGTERM (and

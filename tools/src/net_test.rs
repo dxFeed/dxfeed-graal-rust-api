@@ -30,6 +30,7 @@ use dxfeed_graal::{DXEndpoint, DXPublisher, Error, MessageConnectorKind, Message
 
 use crate::console;
 use crate::help::Info;
+use crate::redact::redact;
 
 use self::cli::{Mode, OPTION_LINES, Options, SYNOPSIS};
 use self::consumer::{WATCHDOG_VARIABLE, WatchdogTimeouts, run_consumer};
@@ -104,8 +105,13 @@ impl Status {
 }
 
 fn fail(message: &str, code: u8) -> ExitCode {
-    eprintln!("NetTest: {message}");
+    eprint_error(message);
     ExitCode::from(code)
+}
+
+/// Prints an error to stderr with its logins, passwords and tokens masked: an error may quote the address or a property.
+fn eprint_error(message: &str) {
+    eprintln!("NetTest: {}", redact(message));
 }
 
 /// Runs `Tools NetTest <args>`, the arguments after the tool name; returns the exit code.
@@ -117,7 +123,7 @@ pub fn main(args: &[String]) -> ExitCode {
     let options = match cli::parse(args) {
         Ok(options) => options,
         Err(error) => {
-            eprint!("NetTest: {error}\n\n{}", cli::usage_text());
+            eprint!("NetTest: {}\n\n{}", redact(&error), cli::usage_text());
             return ExitCode::from(EXIT_BAD_ARGUMENTS);
         }
     };
@@ -150,7 +156,7 @@ pub fn main(args: &[String]) -> ExitCode {
     // From here on every end writes the summary: a failure before the run is the status `error` with nothing else.
     let before_run = now_epoch_nanos();
     let failed_before_run = |message: String| {
-        eprintln!("NetTest: {message}");
+        eprint_error(&message);
         finish(&options, &RunResult::failed(message, before_run, now_epoch_nanos()))
     };
     // The system properties come before the first endpoint.
@@ -212,7 +218,7 @@ pub fn main(args: &[String]) -> ExitCode {
     // The server stops with the run; the summary does not wait for a scraper.
     drop(server);
     if let Some(error) = &result.error {
-        eprintln!("NetTest: {error}");
+        eprint_error(error);
     }
     finish(&options, &result)
 }
@@ -228,7 +234,7 @@ fn finish(options: &Options, result: &RunResult) -> ExitCode {
     match write_summary(file, &text) {
         Ok(()) => ExitCode::from(code),
         Err(error) => {
-            eprintln!("NetTest: cannot write the summary file '{file}': {error}");
+            eprint_error(&format!("cannot write the summary file '{file}': {error}"));
             ExitCode::from(if code == 0 { EXIT_FAILURE } else { code })
         }
     }

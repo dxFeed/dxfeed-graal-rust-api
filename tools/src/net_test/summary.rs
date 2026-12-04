@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use dxfeed_graal::system::{self, build_info};
 use dxfeed_graal::{DXEndpoint, MessageConnector};
 
+use crate::redact::redact;
+
 use super::Status;
 use super::cli::{IMPLEMENTATION, Mode, Options, SPEC_VERSION, role_name};
 use super::generator::PublishCounters;
@@ -455,7 +457,7 @@ fn config_of(options: &Options) -> String {
     let producer = options.mode == Mode::Producer;
     let producer_only = |value: String| if producer { value } else { "null".to_owned() };
     Object::new()
-        .add("address", json_string(&options.address))
+        .add("address", json_string(&redact(&options.address)))
         .add("symbols", options.total_symbols.to_string())
         .add(
             "symbols_source",
@@ -597,7 +599,7 @@ fn connector_of(connector: &ConnectorSummary) -> String {
         },
     );
     Object::new()
-        .add("address", json_string(&connector.address))
+        .add("address", json_string(&redact(&connector.address)))
         .add("v1", v1)
         .add("v2", v2)
         .text()
@@ -668,7 +670,18 @@ pub fn format_summary(options: &Options, info: &ToolInfo, result: &RunResult) ->
         ("tool", tool),
         ("side", json_string(side)),
         ("name", json_string(&options.name)),
-        ("args", string_array(&options.arguments)),
+        // The arguments, the addresses and the error keep no login, password or token: `-Ddxfeed.password=...` and
+        // `[login=...]` are masked.
+        (
+            "args",
+            string_array(
+                &options
+                    .arguments
+                    .iter()
+                    .map(|argument| redact(argument))
+                    .collect::<Vec<_>>(),
+            ),
+        ),
         ("config", config_of(options)),
         ("start_epoch_ns", report.start_epoch_nanos.to_string()),
         ("end_epoch_ns", report.end_epoch_nanos.to_string()),
@@ -676,7 +689,14 @@ pub fn format_summary(options: &Options, info: &ToolInfo, result: &RunResult) ->
         ("exit_code", result.status.exit_code().to_string()),
         (
             "error",
-            string_or_null(result.error.as_deref().filter(|error| !error.is_empty())),
+            string_or_null(
+                result
+                    .error
+                    .as_deref()
+                    .filter(|error| !error.is_empty())
+                    .map(redact)
+                    .as_deref(),
+            ),
         ),
         ("records", records.to_string()),
         ("rate", rate.to_string()),
@@ -1002,6 +1022,42 @@ mod tests {
         assert_eq!(lag["p50_ns"], 10);
         assert_eq!(lag["histogram"]["highest"], 3_600_000_000_000_i64);
         assert_eq!(value["intervals"][0]["lag_mean_ns"], -12);
+    }
+
+    #[test]
+    fn the_summary_masks_logins_passwords_and_tokens() {
+        let args = [
+            "p",
+            "tls+me:pa55@host:7001[login=entitle:abc1]",
+            "-Ddxfeed.password=s3cr3t",
+            "-Ddxfeed.user=me",
+            "-S",
+            "100",
+        ];
+        let options = options(&args);
+        let mut result = producer_result();
+        result.report.connectors[1].address = "me:pa66@127.0.0.1:7002[password=pa77]".to_owned();
+        result.error = Some("cannot connect to host:7001[token=t0k]".to_owned());
+        let text = format_summary(&options, &full_info(), &result);
+        assert_valid(&text);
+        let value = parsed(&text);
+        assert_eq!(
+            value["args"],
+            serde_json::json!([
+                "p",
+                "tls+***@host:7001[login=***]",
+                "-Ddxfeed.password=***",
+                "-Ddxfeed.user=***",
+                "-S",
+                "100"
+            ])
+        );
+        assert_eq!(value["config"]["address"], "tls+***@host:7001[login=***]");
+        assert_eq!(value["connectors"][1]["address"], "***@127.0.0.1:7002[password=***]");
+        assert_eq!(value["error"], "cannot connect to host:7001[token=***]");
+        for secret in ["pa55", "abc1", "s3cr3t", "pa66", "pa77", "t0k"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
     }
 
     #[test]

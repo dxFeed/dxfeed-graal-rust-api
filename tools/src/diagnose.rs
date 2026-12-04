@@ -3,7 +3,6 @@
 
 mod address;
 mod probe;
-mod redact;
 mod verdict;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -22,8 +21,8 @@ use dxfeed_graal::{
 use crate::args::{self, Arg, Parsed, optional, required};
 use crate::console;
 use crate::help::Info;
+use crate::redact::redact;
 
-use self::redact::redact;
 use self::verdict::{Kind, LastError, Pair, Verdict};
 
 pub const INFO: Info = Info {
