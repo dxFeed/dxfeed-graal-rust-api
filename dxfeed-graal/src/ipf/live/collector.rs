@@ -3,6 +3,7 @@
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
+use std::ops::Deref;
 use std::ptr;
 use std::sync::Arc;
 
@@ -157,10 +158,19 @@ impl InstrumentProfileCollector {
     /// Adds or replaces the profile of a handle, as [`update_instrument_profile`](Self::update_instrument_profile)
     /// does (`updateInstrumentProfile`).
     ///
-    /// The collector stores the Java profile itself, not a copy: do not modify it afterwards, through this handle or
-    /// another one.
+    /// The collector stores the Java profile itself, not a copy, so it takes the handle: the profile cannot be
+    /// modified afterwards. To keep a profile that can be modified, pass a [`copy`](InstrumentProfileHandle::copy).
+    ///
+    /// ```compile_fail,E0382
+    /// # fn f(collector: &dxfeed_graal::ipf::live::InstrumentProfileCollector) -> dxfeed_graal::Result<()> {
+    /// let mut profile = dxfeed_graal::ipf::InstrumentProfileHandle::new()?;
+    /// collector.update_instrument_profile_handle(profile)?;
+    /// profile.set_description("Apple Inc.")?; // The collector has it.
+    /// # Ok(())
+    /// # }
+    /// ```
     #[doc(alias = "updateInstrumentProfile")]
-    pub fn update_instrument_profile_handle(&self, profile: &InstrumentProfileHandle) -> Result<()> {
+    pub fn update_instrument_profile_handle(&self, profile: InstrumentProfileHandle) -> Result<()> {
         let (c, p) = (self.as_ptr(), profile.as_ptr());
         // SAFETY: the collector and the profile are live.
         call(|t| unsafe { sys::dxfg_v4_InstrumentProfileCollector_updateInstrumentProfileHandle(t, c, p) })
@@ -169,14 +179,16 @@ impl InstrumentProfileCollector {
     /// Updates the profiles of several handles at once, as
     /// [`update_instrument_profiles`](Self::update_instrument_profiles) does (`updateInstrumentProfiles`).
     ///
-    /// The collector stores the Java profiles themselves, not copies: do not modify them afterwards.
+    /// The collector stores the Java profiles themselves, not copies, so it takes the handles, as
+    /// [`update_instrument_profile_handle`](Self::update_instrument_profile_handle) does.
     #[doc(alias = "updateInstrumentProfiles")]
     pub fn update_instrument_profile_handles(
         &self,
-        profiles: &[InstrumentProfileHandle],
+        profiles: impl IntoIterator<Item = InstrumentProfileHandle>,
         generation: Option<&Generation>,
     ) -> Result<()> {
-        let mut profiles = HandleList::new(profiles)?;
+        let profiles: Vec<_> = profiles.into_iter().collect();
+        let mut profiles = HandleList::new(&profiles)?;
         let generation = generation.map_or(ptr::null_mut(), |g| g.handle.as_ptr());
         let c = self.as_ptr();
         // SAFETY: the collector, the list, its handles and the tag are live; the SDK only reads them.
@@ -233,15 +245,16 @@ impl InstrumentProfileCollector {
 
     /// The handles of the profiles in the collector, as [`view`](Self::view) gives them, without copies (`view`).
     ///
-    /// They are the Java profiles that the collector stores: read them, but do not modify them; modify a
-    /// [`copy`](InstrumentProfileHandle::copy) and update the collector with it.
+    /// They are the Java profiles that the collector stores, which can only be read: see
+    /// [`CollectedInstrumentProfile`].
     #[doc(alias = "view")]
-    pub fn view_as_handles(&self) -> Result<Vec<InstrumentProfileHandle>> {
+    pub fn view_as_handles(&self) -> Result<Vec<CollectedInstrumentProfile>> {
         let c = self.as_ptr();
         // SAFETY: the collector is live and the out-pointer is valid for writes.
         let view = Handle::create(|t, out| unsafe { sys::dxfg_v4_InstrumentProfileCollector_view(t, c, out) })?;
         // SAFETY: the iterator is live.
-        unsafe { collect_handles(view.as_ptr()) }
+        let handles = unsafe { collect_handles(view.as_ptr()) }?;
+        Ok(handles.into_iter().map(CollectedInstrumentProfile).collect())
     }
 
     /// Adds a listener of the updates and returns its id (`addUpdateListener`).
@@ -266,8 +279,9 @@ impl InstrumentProfileCollector {
     /// Adds a listener of the updates that gets the handles of the profiles instead of copies, and returns its id
     /// (`addUpdateListener`); it is called as with [`add_update_listener`](Self::add_update_listener).
     ///
-    /// The handles are of the Java profiles that the collector stores: read them, but do not modify them. They are
-    /// released after the call; [`copy`](InstrumentProfileHandle::copy) a profile to keep it.
+    /// The handles are of the Java profiles that the collector stores, and the listener only borrows them, so they
+    /// can only be read. They are released after the call; [`copy`](InstrumentProfileHandle::copy) a profile to keep
+    /// it or to modify it.
     #[doc(alias = "addUpdateListener")]
     pub fn add_update_listener_as_handles(
         &self,
@@ -298,6 +312,63 @@ impl InstrumentProfileCollector {
             // SAFETY: the collector and the listener are live.
             call(|t| unsafe { sys::dxfg_v4_InstrumentProfileCollector_removeUpdateListener(t, c, l) })
         })
+    }
+}
+
+/// A profile that an [`InstrumentProfileCollector`] stores, as
+/// [`view_as_handles`](InstrumentProfileCollector::view_as_handles) gives it: an [`InstrumentProfileHandle`] that
+/// can only be read.
+///
+/// The collector keeps the Java object itself, so this value dereferences only to `&InstrumentProfileHandle`: its
+/// getters, [`to_profile`](InstrumentProfileHandle::to_profile) and [`copy`](InstrumentProfileHandle::copy) work,
+/// and so do the writer and the schedules, but not the setters. To change a profile, modify a copy and update the
+/// collector with it.
+///
+/// ```no_run
+/// # fn f(collector: &dxfeed_graal::ipf::live::InstrumentProfileCollector) -> dxfeed_graal::Result<()> {
+/// for profile in collector.view_as_handles()? {
+///     if profile.get_symbol()? == "AAPL" {
+///         let mut changed = profile.copy()?;
+///         changed.set_description("Apple Inc.")?;
+///         collector.update_instrument_profile_handle(changed)?;
+///     }
+/// }
+/// # Ok(())
+/// # }
+/// ```
+///
+/// ```compile_fail,E0596
+/// # fn f(collector: &dxfeed_graal::ipf::live::InstrumentProfileCollector) -> dxfeed_graal::Result<()> {
+/// let mut profiles = collector.view_as_handles()?;
+/// profiles[0].set_description("Apple Inc.")?; // The profile of the collector cannot be modified.
+/// # Ok(())
+/// # }
+/// ```
+pub struct CollectedInstrumentProfile(InstrumentProfileHandle);
+
+impl Deref for CollectedInstrumentProfile {
+    type Target = InstrumentProfileHandle;
+
+    fn deref(&self) -> &InstrumentProfileHandle {
+        &self.0
+    }
+}
+
+impl AsRef<InstrumentProfileHandle> for CollectedInstrumentProfile {
+    fn as_ref(&self) -> &InstrumentProfileHandle {
+        &self.0
+    }
+}
+
+impl fmt::Display for CollectedInstrumentProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl fmt::Debug for CollectedInstrumentProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CollectedInstrumentProfile({})", self.0)
     }
 }
 

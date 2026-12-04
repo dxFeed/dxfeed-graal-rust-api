@@ -2,7 +2,7 @@
 
 use dxfeed_graal::event::{Candle, Order, Quote, TimeAndSale};
 use dxfeed_graal::history::{HistoryEndpoint, HistoryEndpointBuilder};
-use dxfeed_graal::ipf::live::{InstrumentProfileCollector, InstrumentProfileConnection};
+use dxfeed_graal::ipf::live::{CollectedInstrumentProfile, InstrumentProfileCollector, InstrumentProfileConnection};
 use dxfeed_graal::ipf::{InstrumentProfile, InstrumentProfileHandle, InstrumentProfileReader, InstrumentProfileWriter};
 use dxfeed_graal::schedule::{Day, Schedule, Session};
 use dxfeed_graal::{
@@ -41,6 +41,7 @@ fn the_handles_are_send_and_sync() {
     send_sync::<InstrumentProfileCollector>();
     send_sync::<InstrumentProfileConnection>();
     send_sync::<InstrumentProfileHandle>();
+    send_sync::<CollectedInstrumentProfile>();
     send_sync::<InstrumentProfileReader>();
     send_sync::<InstrumentProfileWriter>();
 }

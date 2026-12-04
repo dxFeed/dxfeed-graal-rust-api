@@ -5,5 +5,5 @@ mod collector;
 mod connection;
 
 pub(crate) use collector::UpdateIterator;
-pub use collector::{Generation, InstrumentProfileCollector};
+pub use collector::{CollectedInstrumentProfile, Generation, InstrumentProfileCollector};
 pub use connection::{ConnectionState, InstrumentProfileConnection};
