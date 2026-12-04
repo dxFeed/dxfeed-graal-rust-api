@@ -112,11 +112,11 @@ it builds and checks the archives of the workspace version and keeps them as art
 `dxFeedGraalRustApi-<tag>-<arch>-<os>-Tools` and `-Samples`, where `<arch>` is `x86_64` or `aarch64` and `<os>` is
 `linux`, `windows` or `osx`: `.zip` on Windows, `.tar.gz` elsewhere. Each one holds a folder of the same name with
 `LICENSE` and `bin/`: the executables, the SDK library and, in the Samples archive, the `dxfeed.system.properties` of
-the samples that read the default feed. Build and check them locally from a release build, with the samples of the
-experimental tier:
+the samples that read the default feed. Build and check them locally from a release build, with the tool and the samples of
+the experimental tier:
 
 ```bash
-cargo build --release --locked -p dxfeed-graal-tools -p dxfeed-graal-samples --features dxfeed-graal-samples/experimental
+cargo build --release --locked -p dxfeed-graal-tools -p dxfeed-graal-samples --features dxfeed-graal-tools/experimental,dxfeed-graal-samples/experimental
 ```
 
 ```bash

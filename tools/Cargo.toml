@@ -12,6 +12,10 @@ publish.workspace = true
 name = "Tools"
 path = "src/main.rs"
 
+[features]
+# The tools that need the experimental tier of the SDK (Diagnose); the release archives have them.
+experimental = ["dxfeed-graal/experimental"]
+
 [dependencies]
 dxfeed-graal = { path = "../dxfeed-graal" }
 # Not used in the code: a direct dependency is what hands the SDK location to build.rs (the kit of the NetTest tests).

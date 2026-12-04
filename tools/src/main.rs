@@ -6,6 +6,8 @@ mod args;
 mod articles;
 mod connect;
 mod console;
+#[cfg(feature = "experimental")]
+mod diagnose;
 mod dump;
 mod help;
 mod latency_test;
@@ -28,6 +30,8 @@ use crate::help::Info;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tool {
     Connect,
+    #[cfg(feature = "experimental")]
+    Diagnose,
     Dump,
     Help,
     LatencyTest,
@@ -40,6 +44,8 @@ impl Tool {
     /// Every tool.
     pub const ALL: &'static [Tool] = &[
         Tool::Connect,
+        #[cfg(feature = "experimental")]
+        Tool::Diagnose,
         Tool::Dump,
         Tool::Help,
         Tool::LatencyTest,
@@ -60,6 +66,8 @@ impl Tool {
     pub fn info(self) -> &'static Info {
         match self {
             Tool::Connect => &connect::INFO,
+            #[cfg(feature = "experimental")]
+            Tool::Diagnose => &diagnose::INFO,
             Tool::Dump => &dump::INFO,
             Tool::Help => &help::HELP,
             Tool::LatencyTest => &latency_test::INFO,
@@ -72,13 +80,28 @@ impl Tool {
     /// Checks the parsed arguments beyond their positions and names, with a message for the help screen.
     fn check(self, args: &args::Parsed) -> Result<(), String> {
         match self {
+            #[cfg(feature = "experimental")]
+            Tool::Diagnose => diagnose::check(args),
             Tool::LatencyTest => latency_test::exchange_codes(args.get(args::Arg::IgnoreExchanges)).map(drop),
             _ => Ok(()),
         }
     }
 
-    fn run(self, args: &args::Parsed) -> Result<(), Box<dyn Error>> {
+    /// The exit code of an argument error: 1 for a tool whose exit code means something (as in the C++ Tools), 0 for
+    /// the others.
+    fn argument_error_code(self) -> u8 {
         match self {
+            #[cfg(feature = "experimental")]
+            Tool::Diagnose => 1,
+            _ => 0,
+        }
+    }
+
+    /// Runs the tool and returns its exit code.
+    fn run(self, args: &args::Parsed) -> Result<u8, Box<dyn Error>> {
+        match self {
+            #[cfg(feature = "experimental")]
+            Tool::Diagnose => return diagnose::run(args),
             Tool::Connect => connect::run(args)?,
             Tool::Dump => dump::run(args)?,
             Tool::Help => help::run(args),
@@ -88,11 +111,12 @@ impl Tool {
             Tool::PerfTest => perf_test::run(args)?,
             Tool::Qds => qds::run(args)?,
         }
-        Ok(())
+        Ok(0)
     }
 }
 
-fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
+/// Runs the tool that the arguments name and returns the exit code.
+fn run(args: &[String]) -> Result<u8, Box<dyn Error>> {
     system::set_property("dxfeed.wildcard.enable", "true")?;
     // Enables the experimental dxLink connector and its scheme.
     system::set_property("dxfeed.experimental.dxlink.enable", "true")?;
@@ -100,15 +124,15 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
 
     let Some(first) = args.first().filter(|first| !matches!(first.as_str(), "-h" | "--help")) else {
         console::println(&help::tools_screen());
-        return Ok(());
+        return Ok(0);
     };
     if first == "--version" {
         console::println(&help::tools_name());
-        return Ok(());
+        return Ok(0);
     }
     let Some(tool) = Tool::find(first) else {
         console::println(&help::tools_screen());
-        return Ok(());
+        return Ok(0);
     };
     match args::parse(tool.info().args, &args[1..]) {
         ParseResult::Help => {
@@ -118,16 +142,18 @@ fn run(args: &[String]) -> Result<(), Box<dyn Error>> {
         ParseResult::Error(error) => {
             console::println(&help::tools_name());
             console::println(&help::tool_screen(tool.info(), Some(&error)));
+            return Ok(tool.argument_error_code());
         }
         ParseResult::Ok(parsed) => match tool.check(&parsed) {
-            Ok(()) => tool.run(&parsed)?,
+            Ok(()) => return tool.run(&parsed),
             Err(error) => {
                 console::println(&help::tools_name());
                 console::println(&help::tool_screen(tool.info(), Some(&error)));
+                return Ok(tool.argument_error_code());
             }
         },
     }
-    Ok(())
+    Ok(0)
 }
 
 fn main() -> ExitCode {
@@ -141,7 +167,7 @@ fn main() -> ExitCode {
         return net_test::main(&args[1..]);
     }
     match run(&args) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(code) => ExitCode::from(code),
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE

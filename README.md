@@ -623,6 +623,12 @@ options:
 
 - [x] [Connect](tools/src/connect.rs) connects to the specified address(es) and subscribes to the specified events
   with the specified symbol
+- [x] [Diagnose](tools/src/diagnose.rs) checks the way to the data of an address step by step (DNS, a TCP connect to
+  each IP address, the states and the connection errors of the endpoint, the events of each type and the last event
+  per symbol) and prints a report with a verdict, which is also the exit code: 0 for DATA, 2 for PARTIAL DATA, 3 for
+  CONNECTED, NO DATA, 4 for CANNOT CONNECT, 5 for CANNOT RESOLVE, 1 for an error. Logins, passwords and tokens are
+  masked in the output and in the report file (`-o`); `--compare <address>` diagnoses a second address and compares
+  the two. It needs the cargo feature `experimental`, which the release archives have
 - [x] [Dump](tools/src/dump.rs) dumps all events received from address. This was designed to retrieve data from a
   file
 - [x] [PerfTest](tools/src/perf_test.rs) connects to the specified address(es) and calculates performance counters
@@ -652,6 +658,8 @@ target/release/Tools Dump "file:quotes.txt[speed=max]" Quote -t quotes-copy.txt
 target/release/Tools PerfTest demo.dxfeed.com:7300 Quote AAPL,IBM -p PerfTest.format=csv
 target/release/Tools LatencyTest demo.dxfeed.com:7300 Quote,Trade AAPL,IBM --interval 5
 target/release/Tools Qds "help connect"
+cargo build --release -p dxfeed-graal-tools --features experimental
+target/release/Tools Diagnose demo.dxfeed.com:7300 Quote,Trade AAPL,IBM --duration 20 -o diagnose.txt
 ```
 
 ### NetTest
