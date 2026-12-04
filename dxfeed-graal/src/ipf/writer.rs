@@ -25,7 +25,8 @@ use crate::isolate::call;
 /// entry, such as that of `profiles.ipf.gz.zip`: as in Java, the reader takes the entry for plain text.
 ///
 /// The `write_handles` methods write [`InstrumentProfileHandle`]s, the profiles kept in the SDK, without copying
-/// them.
+/// them; they take the handles, references to them, such as those of the profiles that a filter kept, or the
+/// [`CollectedInstrumentProfile`](crate::ipf::live::CollectedInstrumentProfile)s of a collector.
 ///
 /// ```no_run
 /// use dxfeed_graal::ipf::{InstrumentProfileReader, InstrumentProfileWriter};
@@ -90,7 +91,7 @@ impl InstrumentProfileWriter {
     /// Writes the profiles of `profiles` to `file` as [`write_to_file`](Self::write_to_file) does, without copying
     /// them out of the SDK (`writeToFile`).
     #[doc(alias = "writeToFile")]
-    pub fn write_handles_to_file(&self, file: &str, profiles: &[InstrumentProfileHandle]) -> Result<()> {
+    pub fn write_handles_to_file(&self, file: &str, profiles: &[impl AsRef<InstrumentProfileHandle>]) -> Result<()> {
         let file = c_string(file, "the file")?;
         let profiles = HandleList::new(profiles)?;
         // SAFETY: the file name, the list and its handles are live; the SDK only reads them.
@@ -103,7 +104,7 @@ impl InstrumentProfileWriter {
         &self,
         out: &mut W,
         name: &str,
-        profiles: &[InstrumentProfileHandle],
+        profiles: &[impl AsRef<InstrumentProfileHandle>],
     ) -> Result<()> {
         let bytes = self.write_handles_to_bytes(name, profiles)?;
         out.write_all(&bytes).map_err(|e| Error::Io(Arc::new(e)))
@@ -111,7 +112,11 @@ impl InstrumentProfileWriter {
 
     /// The bytes of a file named `name` with the profiles of `profiles`, as
     /// [`write_to_bytes`](Self::write_to_bytes) gives them.
-    pub fn write_handles_to_bytes(&self, name: &str, profiles: &[InstrumentProfileHandle]) -> Result<Vec<u8>> {
+    pub fn write_handles_to_bytes(
+        &self,
+        name: &str,
+        profiles: &[impl AsRef<InstrumentProfileHandle>],
+    ) -> Result<Vec<u8>> {
         let name = c_string(name, "the name")?;
         let profiles = HandleList::new(profiles)?;
         let mut bytes = ptr::null_mut();
