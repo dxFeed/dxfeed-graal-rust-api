@@ -118,7 +118,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
-      # The tool and the samples of the experimental tier (Diagnose, LoginHandlerSample) are in the archives too.
+      # The tool and the samples of the experimental tier (Diagnose, LoginHandlerSample, TapeWriterSample) are in the archives too.
       - name: Build
         run: cargo build --locked --release -p dxfeed-graal-tools -p dxfeed-graal-samples --features dxfeed-graal-tools/experimental,dxfeed-graal-samples/experimental
 

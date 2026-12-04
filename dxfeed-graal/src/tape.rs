@@ -1,0 +1,785 @@
+//! The tape writer of the SDK: QD tapes, binary or text, written by native code without the isolate (experimental).
+//!
+//! A [`TapeWriter`] writes the records of the default dxFeed scheme of the QD version of the library
+//! ([`qd_version`]) into a tape file, the same bytes that QD writes for the same records and batches: a tape written
+//! here reads back through the `file:` address of an endpoint, as any QD tape. It runs no Java code, needs no isolate
+//! and costs a few nanoseconds per call; the bytes go to the file on a thread of the writer.
+//!
+//! The records and their fields are those of QD, not events: a record is found by name with [`TapeRecord::find`]
+//! (`Quote`, `Trade`, `Quote&Q`, `Trade.1min`), and the fields that a writer numbers, such as `BidPrice`, with
+//! [`TapeWriter::find_field`] or [`TapeWriter::find_fields`]. [`TapeRecord::fields`] lists the fields of the scheme
+//! with their [`SerialType`]s, which decide the setter of each field.
+//!
+//! A record is written by calls: [`begin_record`](TapeWriter::begin_record), the setters of its fields (a field that
+//! is not set is 0, or the null string), and [`end_record`](TapeWriter::end_record);
+//! [`end_batch`](TapeWriter::end_batch) ends a batch of records, as one `publish_events` call does in QD. Or it is
+//! written in a batch: [`write_batch`](TapeWriter::write_batch) takes [`BatchRecord`]s. The two ways make the same
+//! bytes and can be mixed on a writer.
+//!
+//! The module needs the cargo feature `experimental`: the SDK functions are experimental and may change in a minor
+//! release.
+//!
+//! ```no_run
+//! use dxfeed_graal::event::EventFlags;
+//! use dxfeed_graal::tape::{TapeRecord, TapeWriter};
+//!
+//! let quote = TapeRecord::find("Quote").expect("the scheme has Quote");
+//! let mut writer = TapeWriter::open("quotes.qds[format=text,time=none]")?;
+//! let fields = writer.find_fields(quote, &["BidPrice", "AskPrice"])?;
+//! writer.begin_record(quote, "AAPL", EventFlags::empty(), 0)?;
+//! writer.set_double(fields[0], 189.5)?;
+//! writer.set_double(fields[1], 189.52)?;
+//! writer.end_record()?;
+//! writer.end_batch()?;
+//! writer.close()?;
+//! # Ok::<(), dxfeed_graal::Error>(())
+//! ```
+
+use std::ffi::{CStr, CString, c_char};
+use std::fmt;
+use std::mem;
+use std::ptr::{self, NonNull};
+
+use dxfeed_graal_sys as sys;
+
+use crate::error::{Error, Result, c_string, list_size};
+use crate::event::EventFlags;
+
+/// The size of the buffers for the messages of the errors of the writer.
+const MESSAGE_SIZE: usize = 4096;
+
+/// Tells whether the library has the tape writer: the module works only when it does.
+///
+/// Needs no isolate. The libraries of the supported platforms have the writer; the iOS builds of the SDK do not.
+pub fn is_available() -> bool {
+    let mut available = 0;
+    // SAFETY: the pointer is valid for the call.
+    let result = unsafe { sys::dxfg_v4_tape_is_available(&mut available) };
+    result == 0 && available != 0
+}
+
+/// The version of QD whose default dxFeed scheme the writer writes, as the header of a tape has it, e.g. `QDS-3.359`.
+pub fn qd_version() -> &'static str {
+    let mut version = ptr::null();
+    // SAFETY: the pointer is valid for the call; the string is static data of the library.
+    let result = unsafe { sys::dxfg_v4_tape_get_qd_version(&mut version) };
+    static_str(result, version)
+}
+
+/// A string of the library, which stays valid while the library is loaded; it never unloads under the crate.
+fn static_str(result: i32, s: *const c_char) -> &'static str {
+    if result != 0 || s.is_null() {
+        return "";
+    }
+    // SAFETY: the SDK returned a NUL-terminated string that lives as long as the library.
+    unsafe { CStr::from_ptr(s) }.to_str().unwrap_or("")
+}
+
+/// A number of the SDK for a Rust index or length: one that does not fit is passed as -1, which the SDK rejects as an
+/// invalid argument in the same way as any other wrong value, so the state of a record follows its rules.
+fn c_int(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(-1)
+}
+
+/// A record of the scheme of the writer, such as `Quote` or `Trade.1min` (a QD record, not an event type).
+///
+/// Its number does not depend on the writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TapeRecord(i32);
+
+impl TapeRecord {
+    /// Finds a record by its name, e.g. `Quote`, `Quote&Q` or `Trade.1min`; `None` when the writer has no such
+    /// record.
+    pub fn find(name: &str) -> Option<TapeRecord> {
+        let name = CString::new(name).ok()?;
+        let mut record = 0;
+        // SAFETY: the pointers are valid for the call.
+        let result = unsafe { sys::dxfg_v4_tape_find_record(name.as_ptr(), &mut record) };
+        (result == 0).then_some(TapeRecord(record))
+    }
+
+    /// All the records that the writer writes, in the order of the scheme: the records of the default dxFeed scheme
+    /// except `Message` and `Configuration`, whose fields are serialized Java objects.
+    pub fn all() -> impl ExactSizeIterator<Item = TapeRecord> {
+        let mut count = 0;
+        // SAFETY: the pointer is valid for the call.
+        let result = unsafe { sys::dxfg_v4_tape_get_record_count(&mut count) };
+        let count = if result == 0 { count.max(0) } else { 0 };
+        (0..count).map(TapeRecord)
+    }
+
+    /// The number of the record in the scheme, from 0.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+
+    /// The name of the record.
+    pub fn name(self) -> &'static str {
+        let mut name = ptr::null();
+        // SAFETY: the record is in range (made by `find` or `all`); the pointer is valid for the call.
+        let result = unsafe { sys::dxfg_v4_tape_get_record_name(self.0, &mut name) };
+        static_str(result, name)
+    }
+
+    /// The fields of the record that a tape carries, in the order of the scheme, without the second halves of the
+    /// 64-bit fields.
+    ///
+    /// These are the fields of the scheme: a writer opened with `time=field` numbers its fields with `EventTime` and
+    /// `EventSequence` first, so the field `i` here is its field `i + 2`. Find the fields of a writer with
+    /// [`TapeWriter::find_field`].
+    pub fn fields(self) -> impl ExactSizeIterator<Item = TapeField> {
+        let mut count = 0;
+        // SAFETY: the record is in range; the pointer is valid for the call.
+        let result = unsafe { sys::dxfg_v4_tape_get_field_count(self.0, &mut count) };
+        let count = if result == 0 { count.max(0) } else { 0 };
+        (0..count).map(move |field| {
+            let mut name = ptr::null();
+            let mut serial_type = 0;
+            // SAFETY: the record and the field are in range; the pointers are valid for the calls.
+            let (name_result, type_result) = unsafe {
+                (
+                    sys::dxfg_v4_tape_get_field_name(self.0, field, &mut name),
+                    sys::dxfg_v4_tape_get_field_serial_type(self.0, field, &mut serial_type),
+                )
+            };
+            TapeField {
+                name: static_str(name_result, name),
+                serial_type: if type_result == 0 {
+                    SerialType::from_id(serial_type)
+                } else {
+                    SerialType::Other(-1)
+                },
+            }
+        })
+    }
+}
+
+impl fmt::Display for TapeRecord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A field of a record of the scheme: its name, the one of the header of a text tape, and its serial type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TapeField {
+    name: &'static str,
+    serial_type: SerialType,
+}
+
+impl TapeField {
+    /// The name of the field, e.g. `BidPrice`.
+    pub fn name(&self) -> &'static str {
+        self.name
+    }
+
+    /// The serial type of the field, which decides the setter that takes it.
+    pub fn serial_type(&self) -> SerialType {
+        self.serial_type
+    }
+}
+
+/// The serial type of a field of a QD record (`SerialFieldType` of QD), which decides the setter of the field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SerialType {
+    /// `UTF_CHAR`: a char, set with [`TapeWriter::set_int`] (a code point) or [`TapeWriter::set_string`].
+    UtfChar,
+    /// `COMPACT_INT`: an int, set with [`TapeWriter::set_int`].
+    CompactInt,
+    /// `UTF_CHAR_ARRAY`: a string or the null string, set with [`TapeWriter::set_string`].
+    UtfCharArray,
+    /// `DECIMAL`: the raw int of QD's `Decimal`, set with [`TapeWriter::set_int`] or from a double with
+    /// [`TapeWriter::set_double`].
+    Decimal,
+    /// `SHORT_STRING`: up to 4 chars from U+0001 to U+00FF, set with [`TapeWriter::set_string`] or as the code of
+    /// QD's `ShortString.encode` with [`TapeWriter::set_int`].
+    ShortString,
+    /// `TIME_SECONDS`: seconds since the epoch, set with [`TapeWriter::set_int`].
+    TimeSeconds,
+    /// `SEQUENCE`: a sequence, set with [`TapeWriter::set_int`].
+    Sequence,
+    /// `DATE`: a day id, set with [`TapeWriter::set_int`].
+    Date,
+    /// `LONG`: a long, set with [`TapeWriter::set_long`].
+    Long,
+    /// `WIDE_DECIMAL`: the raw long of QD's `WideDecimal`, set with [`TapeWriter::set_wide_decimal`] or from a double
+    /// with [`TapeWriter::set_double`].
+    WideDecimal,
+    /// `TIME_MILLIS`: milliseconds since the epoch, set with [`TapeWriter::set_long`].
+    TimeMillis,
+    /// Another identifier of a serial type.
+    Other(i32),
+}
+
+impl SerialType {
+    /// The serial type of an identifier of QD (`SerialFieldType.getId()`).
+    pub const fn from_id(id: i32) -> SerialType {
+        match id {
+            2 => SerialType::UtfChar,
+            8 => SerialType::CompactInt,
+            10 => SerialType::UtfCharArray,
+            24 => SerialType::Decimal,
+            40 => SerialType::ShortString,
+            56 => SerialType::TimeSeconds,
+            72 => SerialType::Sequence,
+            88 => SerialType::Date,
+            104 => SerialType::Long,
+            120 => SerialType::WideDecimal,
+            152 => SerialType::TimeMillis,
+            other => SerialType::Other(other),
+        }
+    }
+
+    /// The identifier of QD (`SerialFieldType.getId()`), e.g. 120 for `WIDE_DECIMAL`.
+    pub const fn id(self) -> i32 {
+        match self {
+            SerialType::UtfChar => 2,
+            SerialType::CompactInt => 8,
+            SerialType::UtfCharArray => 10,
+            SerialType::Decimal => 24,
+            SerialType::ShortString => 40,
+            SerialType::TimeSeconds => 56,
+            SerialType::Sequence => 72,
+            SerialType::Date => 88,
+            SerialType::Long => 104,
+            SerialType::WideDecimal => 120,
+            SerialType::TimeMillis => 152,
+            SerialType::Other(id) => id,
+        }
+    }
+}
+
+/// The kind of an error of the tape writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TapeErrorCode {
+    /// The writer could not be opened ([`TapeWriter::open`]): a malformed address, an option or a value that the
+    /// writer does not support, a file that cannot be created or no memory; the message tells which.
+    Open,
+    /// An argument is wrong: an index out of range, a field of another serial type, a value out of range or a string
+    /// that the field cannot take.
+    InvalidArgument,
+    /// The call cannot be made in the current state of the writer: no record open, a record already open, or a closed
+    /// writer.
+    InvalidState,
+    /// The file of the tape cannot be written; the message has the error of the system. It is sticky: every later call
+    /// and [`TapeWriter::close`] return it.
+    Io,
+    /// The writer cannot allocate memory. For a text tape that its file thread cannot format, it is sticky, as
+    /// [`Io`](Self::Io).
+    OutOfMemory,
+    /// Another code of the SDK.
+    Other(i32),
+}
+
+impl TapeErrorCode {
+    fn from_code(code: i32) -> Option<TapeErrorCode> {
+        Some(match code as u32 {
+            sys::DXFG_V4_TAPE_ERROR_NONE => return None,
+            sys::DXFG_V4_TAPE_ERROR_INVALID_ARGUMENT => TapeErrorCode::InvalidArgument,
+            sys::DXFG_V4_TAPE_ERROR_INVALID_STATE => TapeErrorCode::InvalidState,
+            sys::DXFG_V4_TAPE_ERROR_IO => TapeErrorCode::Io,
+            sys::DXFG_V4_TAPE_ERROR_OUT_OF_MEMORY => TapeErrorCode::OutOfMemory,
+            _ => TapeErrorCode::Other(code),
+        })
+    }
+}
+
+/// An error of the tape writer: its kind and the message of the SDK, and for [`TapeWriter::write_batch`] the outcome
+/// of each record. It is [`Error::Tape`] in the results of the module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TapeError {
+    code: TapeErrorCode,
+    message: String,
+    record_errors: Vec<Option<TapeErrorCode>>,
+}
+
+impl TapeError {
+    fn new(code: TapeErrorCode, message: String) -> Self {
+        TapeError {
+            code,
+            message,
+            record_errors: Vec::new(),
+        }
+    }
+
+    /// The kind of the error.
+    pub fn code(&self) -> TapeErrorCode {
+        self.code
+    }
+
+    /// The message of the SDK.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// For an error of [`TapeWriter::write_batch`], the outcome of each of its records: `None` for a record that was
+    /// written, else the kind of its error. Empty for the other calls.
+    ///
+    /// An error of the file thread may come only when the batch is ended, after every record: then each record has
+    /// `None` and the error is the one of the call.
+    pub fn record_errors(&self) -> &[Option<TapeErrorCode>] {
+        &self.record_errors
+    }
+}
+
+impl fmt::Display for TapeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "tape writer: {}", self.message)
+    }
+}
+
+impl std::error::Error for TapeError {}
+
+/// The outcome of [`TapeWriter::close`] without an error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CloseOutcome {
+    /// The tape is written to its end.
+    Written,
+    /// A record was open: it is not written, the rest of the tape is.
+    RecordDiscarded,
+}
+
+/// The value of a field in a [`BatchRecord`]: a number or a string.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TapeValue<'a> {
+    /// A number: the raw value of a `LONG`, `TIME_MILLIS` or `WIDE_DECIMAL` field, or the int of the other fields that
+    /// [`TapeWriter::set_int`] takes, from `i32::MIN` to `i32::MAX`.
+    Number(i64),
+    /// A string of a `UTF_CHAR_ARRAY`, `UTF_CHAR` or `SHORT_STRING` field, as [`TapeWriter::set_string`] takes it;
+    /// `""` is the empty string.
+    String(&'a str),
+    /// The value of a field that is not set: the null string of a `UTF_CHAR_ARRAY` field, 0 for the others.
+    Null,
+}
+
+/// A record of [`TapeWriter::write_batch`]: the arguments of [`TapeWriter::begin_record`] and the values of its fields.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BatchRecord<'a> {
+    /// The record.
+    pub record: TapeRecord,
+    /// The symbol.
+    pub symbol: &'a str,
+    /// The event flags, as [`TapeWriter::begin_record`] takes them.
+    pub event_flags: EventFlags,
+    /// The time of the event in milliseconds since the epoch, 0 for none, as [`TapeWriter::begin_record`] takes it.
+    pub time_millis: i64,
+    /// The values of the fields 0 to `values.len() - 1` of the writer, numbered as [`TapeWriter::find_field`] numbers
+    /// them; the fields after them are not set. With `time=field` the first two are `EventTime` and `EventSequence`:
+    /// when both are 0 or [`Null`](TapeValue::Null), they take the time of `time_millis`.
+    pub values: &'a [TapeValue<'a>],
+}
+
+impl<'a> BatchRecord<'a> {
+    /// A record without event flags and time.
+    pub fn new(record: TapeRecord, symbol: &'a str, values: &'a [TapeValue<'a>]) -> Self {
+        BatchRecord {
+            record,
+            symbol,
+            event_flags: EventFlags::empty(),
+            time_millis: 0,
+            values,
+        }
+    }
+}
+
+/// A writer of a QD tape file.
+///
+/// It is opened with the address of a tape ([`open`](Self::open)), writes records and batches, and is closed with
+/// [`close`](Self::close), which reports the last error of the file. Dropping the writer closes it too, but an error
+/// of that close is lost.
+///
+/// A call that fails inside a record (between [`begin_record`](Self::begin_record) and
+/// [`end_record`](Self::end_record)) makes the record fail at its end: [`end_record`](Self::end_record) returns the
+/// first error of the record and does not write it, and the writer goes on with the next record. So call
+/// [`end_record`](Self::end_record) after a failed setter too: a record stays open until then.
+/// [`write_record`](Self::write_record) does so by itself. An error of the file
+/// ([`TapeErrorCode::Io`]) is sticky: every later call returns it.
+///
+/// The writer writes the file on a thread of its own through two buffers, and a call waits only when both are full.
+/// It is [`Send`]: one thread at a time uses it.
+pub struct TapeWriter {
+    handle: NonNull<sys::dxfg_v4_tape_writer_t>,
+    /// The buffers of [`write_batch`](Self::write_batch), kept between the calls; empty outside them.
+    records: Vec<sys::dxfg_v4_tape_record_t>,
+    values: Vec<sys::dxfg_v4_tape_value_t>,
+    codes: Vec<i32>,
+}
+
+// SAFETY: the SDK allows a writer to be used by one thread at a time, which `&mut self` ensures; the buffers hold no
+// pointers outside a call.
+unsafe impl Send for TapeWriter {}
+
+impl fmt::Debug for TapeWriter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TapeWriter").field("handle", &self.handle).finish()
+    }
+}
+
+impl TapeWriter {
+    /// Opens a writer of a tape: creates or truncates its file.
+    ///
+    /// The address is the one of a QD tape: an optional `tape:` prefix, the name of the file and its options in square
+    /// brackets, e.g. `quotes.qds[format=text,time=none]`:
+    /// - `format`: `binary` (the default) or `text`;
+    /// - `time`: `message` (heartbeats, the default of the binary format), `none`, or `field` (the fields `EventTime`
+    ///   and `EventSequence` in front of the fields of each record, the default of the text format);
+    /// - `saveAs`: `raw_data`;
+    /// - `opt`: `hs` (the default: the event flags are written) or empty.
+    ///
+    /// Another option or value, a compressed file (`.gz`, `.zip`) and the `~` marker of split tapes are errors
+    /// ([`TapeErrorCode::Open`]), and so is a file that cannot be created. An address with a NUL byte is
+    /// [`Error::InvalidArgument`].
+    pub fn open(address: &str) -> Result<TapeWriter> {
+        let address = c_string(address, "the address")?;
+        let mut message = vec![0u8; MESSAGE_SIZE];
+        let mut handle = ptr::null_mut();
+        // SAFETY: the pointers are valid for the call, and the buffer has the size passed.
+        let result = unsafe {
+            sys::dxfg_v4_tape_writer_open(
+                address.as_ptr(),
+                message.as_mut_ptr().cast(),
+                MESSAGE_SIZE as i32,
+                &mut handle,
+            )
+        };
+        match NonNull::new(handle) {
+            Some(handle) if result == 0 => Ok(TapeWriter {
+                handle,
+                records: Vec::new(),
+                values: Vec::new(),
+                codes: Vec::new(),
+            }),
+            _ => Err(Error::Tape(TapeError::new(
+                TapeErrorCode::Open,
+                buffer_message(&message),
+            ))),
+        }
+    }
+
+    /// The error of the last failed call of the writer, `None` when no call failed. A call that succeeds does not
+    /// clear it; an error of the file stays until the writer is dropped.
+    pub fn last_error(&self) -> Option<TapeError> {
+        let (code, message) = self.get_error();
+        code.map(|code| TapeError::new(code, message))
+    }
+
+    fn get_error(&self) -> (Option<TapeErrorCode>, String) {
+        let mut message = vec![0u8; MESSAGE_SIZE];
+        let mut code = 0;
+        // SAFETY: the handle is live; the pointers are valid for the call, and the buffer has the size passed.
+        let result = unsafe {
+            sys::dxfg_v4_tape_writer_get_error(
+                self.handle.as_ptr(),
+                message.as_mut_ptr().cast(),
+                MESSAGE_SIZE as i32,
+                &mut code,
+            )
+        };
+        if result != 0 {
+            return (
+                Some(TapeErrorCode::Other(code)),
+                "the error of the writer is lost".to_owned(),
+            );
+        }
+        (TapeErrorCode::from_code(code), buffer_message(&message))
+    }
+
+    /// The error of a call that just failed.
+    fn error(&self) -> TapeError {
+        let (code, message) = self.get_error();
+        // The SDK keeps an error for every failed call; a missing one is reported as an error all the same.
+        TapeError::new(code.unwrap_or(TapeErrorCode::Other(0)), message)
+    }
+
+    fn check(&self, result: i32) -> Result<()> {
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(Error::Tape(self.error()))
+        }
+    }
+
+    /// Finds a field of a record by its name, as the setters of this writer number it.
+    ///
+    /// The fields are those of [`TapeRecord::fields`] in their order, except with `time=field`: then `EventTime` (0)
+    /// and `EventSequence` (1) come first and the other fields follow from 2.
+    pub fn find_field(&mut self, record: TapeRecord, name: &str) -> Result<usize> {
+        let name = c_string(name, "the name of the field")?;
+        let mut field = 0;
+        // SAFETY: the handle is live; the pointers are valid for the call.
+        let result =
+            unsafe { sys::dxfg_v4_tape_writer_find_field(self.handle.as_ptr(), record.0, name.as_ptr(), &mut field) };
+        self.check(result)?;
+        Ok(field as usize)
+    }
+
+    /// Finds several fields of a record by their names, as [`find_field`](Self::find_field) finds each of them; the
+    /// error names the first name that is not a field. It can be called with a record open, which it leaves as it is.
+    pub fn find_fields(&mut self, record: TapeRecord, names: &[&str]) -> Result<Vec<usize>> {
+        let names = names
+            .iter()
+            .map(|name| c_string(name, "the name of the field"))
+            .collect::<Result<Vec<_>>>()?;
+        let pointers: Vec<*const c_char> = names.iter().map(|name| name.as_ptr()).collect();
+        let count = list_size(names.len(), "fields")?;
+        let mut fields = vec![-1; names.len()];
+        // SAFETY: the handle is live; the arrays have `count` elements and live through the call.
+        let result = unsafe {
+            sys::dxfg_v4_tape_writer_find_fields(
+                self.handle.as_ptr(),
+                record.0,
+                pointers.as_ptr(),
+                count,
+                fields.as_mut_ptr(),
+            )
+        };
+        self.check(result)?;
+        Ok(fields.into_iter().map(|field| field as usize).collect())
+    }
+
+    /// Opens a record: its fields start as 0 (the null string for the strings) until they are set.
+    ///
+    /// The event flags that the tape does not carry are dropped, as in QD: all of them with an empty `opt`, all but
+    /// `TX_PENDING`, `REMOVE_EVENT`, `SNAPSHOT_BEGIN`, `SNAPSHOT_END`, `SNAPSHOT_SNIP` and `SNAPSHOT_MODE` with
+    /// `opt=hs`. A record with `REMOVE_EVENT` keeps only its time in the tape.
+    ///
+    /// `time_millis` is the time of the event in milliseconds since the epoch, 0 for none. With `time=message` the
+    /// heartbeats of the tape carry it (the wall clock until a record has a time); with `time=field` it sets the fields
+    /// `EventTime` and `EventSequence`.
+    ///
+    /// With a record already open, the call fails and that record fails at its end.
+    pub fn begin_record(
+        &mut self,
+        record: TapeRecord,
+        symbol: &str,
+        event_flags: EventFlags,
+        time_millis: i64,
+    ) -> Result<()> {
+        // SAFETY: the handle is live; the symbol has the length passed (a non-NULL pointer even when empty).
+        let result = unsafe {
+            sys::dxfg_v4_tape_writer_begin_record(
+                self.handle.as_ptr(),
+                record.0,
+                symbol.as_ptr().cast(),
+                c_int(symbol.len()),
+                event_flags.bits(),
+                time_millis,
+            )
+        };
+        self.check(result)
+    }
+
+    /// Sets a field of the open record from an int: a field of the serial types `COMPACT_INT`, `DECIMAL` (its raw
+    /// value), `TIME_SECONDS`, `SEQUENCE`, `DATE` and `SHORT_STRING` (its code), or a `UTF_CHAR` field (a code point).
+    ///
+    /// The writer does not convert between the serial types: a field of another type fails the record.
+    pub fn set_int(&mut self, field: usize, value: i32) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_set_int(self.handle.as_ptr(), c_int(field), value) };
+        self.check(result)
+    }
+
+    /// Sets a field of the open record from a long: a field of the serial types `LONG`, `TIME_MILLIS` and
+    /// `WIDE_DECIMAL` (its raw value).
+    pub fn set_long(&mut self, field: usize, value: i64) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_set_long(self.handle.as_ptr(), c_int(field), value) };
+        self.check(result)
+    }
+
+    /// Sets a `WIDE_DECIMAL` field of the open record (e.g. `BidPrice`) from its raw value, the `long` of QD's
+    /// `WideDecimal`.
+    pub fn set_wide_decimal(&mut self, field: usize, raw: i64) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_set_wide_decimal(self.handle.as_ptr(), c_int(field), raw) };
+        self.check(result)
+    }
+
+    /// Sets a decimal field of the open record from a double, rounded as QD rounds it: a `WIDE_DECIMAL` field gets
+    /// `WideDecimal.composeWide`, a `DECIMAL` field gets `Decimal.compose`, NaN and the infinities included.
+    pub fn set_double(&mut self, field: usize, value: f64) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_set_double(self.handle.as_ptr(), c_int(field), value) };
+        self.check(result)
+    }
+
+    /// Sets a string field of the open record: a `UTF_CHAR_ARRAY` field (any string), a `UTF_CHAR` field (one char, or
+    /// the empty string for 0) or a `SHORT_STRING` field (up to 4 chars from U+0000 to U+00FF, the U+0000 chars
+    /// skipped).
+    ///
+    /// `None` is the null string of QD for a `UTF_CHAR_ARRAY` field, the value of a field that is not set, and the
+    /// empty string for the others.
+    pub fn set_string(&mut self, field: usize, value: Option<&str>) -> Result<()> {
+        let (pointer, length) = match value {
+            // A non-NULL pointer even for an empty string: NULL is the null string.
+            Some(value) => (value.as_ptr().cast::<c_char>(), c_int(value.len())),
+            None => (ptr::null(), 0),
+        };
+        // SAFETY: the handle is live; the string has the length passed.
+        let result =
+            unsafe { sys::dxfg_v4_tape_writer_set_string(self.handle.as_ptr(), c_int(field), pointer, length) };
+        self.check(result)
+    }
+
+    /// Ends the open record and writes it, or, when a call inside it failed, drops it and returns the first of those
+    /// errors. Either way no record is open after the call.
+    pub fn end_record(&mut self) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_end_record(self.handle.as_ptr()) };
+        self.check(result)
+    }
+
+    /// Writes a record: [`begin_record`](Self::begin_record), `set` for its fields, then
+    /// [`end_record`](Self::end_record) even when `set` fails, so no record stays open after the call.
+    ///
+    /// The error is that of `set` when it fails, else that of the record.
+    ///
+    /// ```no_run
+    /// # use dxfeed_graal::event::EventFlags;
+    /// # use dxfeed_graal::tape::{TapeRecord, TapeWriter};
+    /// # fn main() -> dxfeed_graal::Result<()> {
+    /// let quote = TapeRecord::find("Quote").expect("the scheme has the record Quote");
+    /// let mut writer = TapeWriter::open("quotes.qds")?;
+    /// let bid_price = writer.find_field(quote, "BidPrice")?;
+    /// writer.write_record(quote, "AAPL", EventFlags::empty(), 0, |writer| writer.set_double(bid_price, 150.5))?;
+    /// writer.close()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn write_record(
+        &mut self,
+        record: TapeRecord,
+        symbol: &str,
+        event_flags: EventFlags,
+        time_millis: i64,
+        set: impl FnOnce(&mut Self) -> Result<()>,
+    ) -> Result<()> {
+        self.begin_record(record, symbol, event_flags, time_millis)?;
+        let set_result = set(self);
+        let end_result = self.end_record();
+        set_result.and(end_result)
+    }
+
+    /// Ends a batch of records, as the end of one `publish_events` call in QD: the heartbeats and the messages of the
+    /// tape follow the batches, so the same records in the same batches make the same tape. A batch also ends by
+    /// itself once a message of the tape has 8000 bytes; a batch without records writes nothing.
+    pub fn end_batch(&mut self) -> Result<()> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_end_batch(self.handle.as_ptr()) };
+        self.check(result)
+    }
+
+    /// Writes a batch of records and ends the batch, the same as [`begin_record`](Self::begin_record), a setter for
+    /// each value and [`end_record`](Self::end_record) for each record, then [`end_batch`](Self::end_batch).
+    ///
+    /// A record that fails is not written and the next ones are. The error then has the outcome of each record
+    /// ([`TapeError::record_errors`]); its kind and message are those of the first record that failed, of the call as
+    /// a whole (a record open, a closed writer) or of the file.
+    pub fn write_batch(&mut self, records: &[BatchRecord<'_>]) -> Result<()> {
+        let count = list_size(records.len(), "records")?;
+        self.values.clear();
+        self.values.extend(
+            records
+                .iter()
+                .flat_map(|record| record.values)
+                .map(|value| match *value {
+                    TapeValue::Number(number) => sys::dxfg_v4_tape_value_t {
+                        value: number,
+                        string: ptr::null(),
+                    },
+                    // A non-NULL pointer even for an empty string: NULL is the null string. The length is checked by the SDK.
+                    TapeValue::String(string) => sys::dxfg_v4_tape_value_t {
+                        value: string.len() as i64,
+                        string: string.as_ptr().cast(),
+                    },
+                    TapeValue::Null => sys::dxfg_v4_tape_value_t {
+                        value: 0,
+                        string: ptr::null(),
+                    },
+                }),
+        );
+        self.records.clear();
+        let mut offset = 0;
+        for record in records {
+            let value_count = record.values.len();
+            self.records.push(sys::dxfg_v4_tape_record_t {
+                struct_size: mem::size_of::<sys::dxfg_v4_tape_record_t>() as i32,
+                record: record.record.0,
+                symbol: record.symbol.as_ptr().cast(),
+                symbol_length: c_int(record.symbol.len()),
+                event_flags: record.event_flags.bits(),
+                time_millis: record.time_millis,
+                instrument_id: 0,
+                flags: 0,
+                value_count: c_int(value_count),
+                values: if value_count == 0 {
+                    ptr::null()
+                } else {
+                    // `values` does not grow any more, so the pointer stays valid through the call.
+                    self.values[offset..].as_ptr()
+                },
+            });
+            offset += value_count;
+        }
+        self.codes.clear();
+        self.codes.resize(records.len(), 0);
+        let mut failed = 0;
+        // SAFETY: the handle is live; the records, their values, symbols and strings live through the call, and the
+        // codes have `count` elements.
+        let result = unsafe {
+            sys::dxfg_v4_tape_writer_write_batch(
+                self.handle.as_ptr(),
+                if records.is_empty() {
+                    ptr::null()
+                } else {
+                    self.records.as_ptr()
+                },
+                count,
+                self.codes.as_mut_ptr(),
+                &mut failed,
+            )
+        };
+        // Drop the pointers into the records of the caller.
+        self.records.clear();
+        self.values.clear();
+        if result == 0 {
+            return Ok(());
+        }
+        let mut error = self.error();
+        error.record_errors = self.codes.iter().map(|&code| TapeErrorCode::from_code(code)).collect();
+        Err(Error::Tape(error))
+    }
+
+    /// Closes the writer: ends the batch, writes what is not written yet and the end of the tape, waits for the thread
+    /// of the writer and closes the file.
+    ///
+    /// An open record is not written ([`CloseOutcome::RecordDiscarded`]). The error is that of the file, now or
+    /// before. A closed writer fails the calls that write; [`find_field`](Self::find_field),
+    /// [`find_fields`](Self::find_fields) and [`last_error`](Self::last_error) still work, and a second close returns
+    /// the outcome of the first one.
+    pub fn close(&mut self) -> Result<CloseOutcome> {
+        // SAFETY: the handle is live.
+        let result = unsafe { sys::dxfg_v4_tape_writer_close(self.handle.as_ptr()) };
+        match result {
+            0 => Ok(CloseOutcome::Written),
+            r if r == sys::DXFG_V4_TAPE_RECORD_DISCARDED as i32 => Ok(CloseOutcome::RecordDiscarded),
+            _ => Err(Error::Tape(self.error())),
+        }
+    }
+}
+
+impl Drop for TapeWriter {
+    fn drop(&mut self) {
+        // SAFETY: the handle is live and not used after this; the release closes an open writer.
+        unsafe { sys::dxfg_v4_tape_writer_release(self.handle.as_ptr()) };
+    }
+}
+
+/// The NUL-terminated message in a buffer of the SDK.
+fn buffer_message(buffer: &[u8]) -> String {
+    CStr::from_bytes_until_nul(buffer)
+        .map(|message| message.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}

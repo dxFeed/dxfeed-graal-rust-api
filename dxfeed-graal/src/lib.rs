@@ -249,6 +249,8 @@ mod subscription;
 mod subscription_controller;
 mod symbol;
 pub mod system;
+#[cfg(feature = "experimental")]
+pub mod tape;
 mod terminate;
 mod time_format;
 mod time_period;

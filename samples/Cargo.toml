@@ -16,7 +16,7 @@ dxfeed-graal = { path = "../dxfeed-graal" }
 dxfeed-graal-build = { path = "../dxfeed-graal-build" }
 
 [features]
-# The samples of the experimental tier of the SDK (LoginHandlerSample); the release archives have them.
+# The samples of the experimental tier of the SDK (LoginHandlerSample, TapeWriterSample); the release archives have them.
 experimental = ["dxfeed-graal/experimental"]
 
 [lints]
@@ -95,6 +95,12 @@ test = false
 name = "FileParserSample"
 path = "File/FileParserSample/main.rs"
 test = false
+
+[[bin]]
+name = "TapeWriterSample"
+path = "File/TapeWriterSample/main.rs"
+test = false
+required-features = ["experimental"]
 
 [[bin]]
 name = "WriteTapeFileSample"
