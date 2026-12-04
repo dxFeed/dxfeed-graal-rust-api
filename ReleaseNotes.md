@@ -1,3 +1,37 @@
+## v1.1.0
+
+* **\[MDAPI-686]\[RUST]** Migrated to dxFeed Graal Native SDK v3.20.0 (QDS 3.359).
+    * The default trading schedules of QDS 3.359: US equities trade 23/5 from Sunday 2026-12-06 21:00 ET, so the
+      trading day of `NewYorkETH`, `XNAS`, `EquityUS`, `ARCX` and the other US equity venues ends at 20:15 ET instead
+      of midnight. New schedules for `XMOD`, `NEON`, `XCNQ`, `Gettex` and more (see the SDK release notes).
+    * The API covers the dxFeed Java API 3.359.
+    * `dxfeed-graal-sys` 1.1.0+sdk.3.20.0: the bindings of the SDK add experimental items only.
+    * The docs of `DXPublisher::publish_events` state that the events of a closed endpoint are dropped silently, and
+      those of `qds::Tools` and the README describe the limit of `connect` with a stream or history tape: a tape that
+      falls behind drops its oldest records.
+* **\[MDAPI-666]\[RUST]** Login handlers renew the token of a connection without a restart (`QDLoginHandler`, with
+  the cargo feature `experimental`). `LoginHandler::new` takes an optional token and a closure that answers the login
+  requests of a server, `address` appends `[login=callback:<name>]` to an address, and `set_token` replaces the token
+  before it expires. A closure answers a `LoginRequest` with `complete` or `fail`, at once or later from another
+  thread; a request dropped without an answer fails. See Login Handlers in the README.
+* **\[MDAPI-687]\[RUST]** `Tools NetTest` keeps the whole tape: `p` waits until its endpoints have processed what was
+  published before it closes them, warns that a tape with the role `PUBLISHER` drops records when it falls behind,
+  and passes the `-D` properties to the builders of the endpoints with a `STREAM_*` role.
+* **\[MDAPI-682]\[RUST]** `Tools PerfTest` reports the heap and the garbage collections of the isolate: the lines
+  `Isolate heap used`, `Isolate GC count` and `Isolate GC time`, and five columns of the CSV output.
+* **\[MDAPI-668]\[RUST]** `cargo run -p xtask -- set-version X.Y.Z [--sys A.B.C]` sets the versions of a release.
+
+### For integrators
+
+* Upgrade before Sunday 2026-12-06 21:00 ET for the new US equity days and sessions. The default schedules come with
+  the QDS version of the SDK and apply to every date: 1.0.x gives the old days after that time, and this version gives
+  the new ones also for earlier dates, so a trading day before 2026-12-07 ends at 20:15 ET here too. An application
+  that cannot upgrade in time can load the new defaults with `Schedule::download_defaults` or
+  `Schedule::set_defaults`.
+* An address with `[login=callback:<password>]`, a basic login of a user named `callback`, now selects a login handler
+  of that name and fails to connect if there is none: give such a user with `user=` and `password=` instead.
+* The API only grows; `dxfeed-graal-sys` is 1.1.0+sdk.3.20.0 (dxFeed Graal Native SDK 3.20.0).
+
 ## v1.0.1
 
 * **\[MDAPI-641]\[RUST]** `DXPublisher::publish_events` copies the strings of the events into reusable blocks
