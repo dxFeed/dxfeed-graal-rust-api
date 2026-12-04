@@ -31,8 +31,10 @@ cargo run -p xtask -- check-experimental
 CI (`.github/workflows/build.yml`) runs the same checks on a pull request and a push to main: on Linux, fmt, rustdoc
 (also without the SDK, as on docs.rs), `check-experimental` and the packages of the published crates (`cargo package`,
 see [HOW_TO_RELEASE.md](HOW_TO_RELEASE.md#crates)); on Linux x64 and arm64, Windows x64 and macOS arm64 and x64, clippy
-and the tests in debug and release, each with and without `--all-features`, and then `check-deploy`; and `cargo check`
-on the minimum supported Rust version. It uses the toolchain set in the workflow (`RUSTUP_TOOLCHAIN`); update it there
+and the tests in debug and release, each with and without `--all-features`, and then `check-deploy`; the tests with
+`--all-features` and `check-deploy` with the `oracle` variant of the SDK on Windows x64 and Linux x64 and with
+`oracle-g1` on Linux x64, and on Windows that a variant without an archive for the target and an unknown variant fail
+the build; and `cargo check` on the minimum supported Rust version. It uses the toolchain set in the workflow (`RUSTUP_TOOLCHAIN`); update it there
 together with the code that a newer clippy needs.
 
 The release workflow (`.github/workflows/release.yml`, see [HOW_TO_RELEASE.md](HOW_TO_RELEASE.md)) also runs on a pull

@@ -5,7 +5,7 @@
 use std::future::{Future, IntoFuture};
 use std::io::Read;
 use std::pin::{Pin, pin};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -35,6 +35,29 @@ pub const CHILD: &str = "DXFEED_GRAAL_TEST_CHILD";
 /// and returns its stdout and stderr; panics if it fails, runs no test or does not exit within 60 seconds. The
 /// scenario returns at once unless [`is_child`].
 pub fn run_child(scenario: &str) -> (String, String) {
+    let (status, stdout, stderr) = run_scenario(scenario);
+    assert!(status.success(), "{scenario} failed with {status}\n{stdout}\n{stderr}");
+    (stdout, stderr)
+}
+
+/// Runs the ignored test `scenario` as [`run_child`] does, for a scenario that ends its process with an error:
+/// returns its stderr; panics if it succeeds, runs no test or does not exit within 60 seconds.
+pub fn run_failing_child(scenario: &str) -> String {
+    let (status, stdout, stderr) = run_scenario(scenario);
+    assert!(!status.success(), "{scenario} succeeded\n{stdout}\n{stderr}");
+    stderr
+}
+
+/// Whether the SDK runs the G1 garbage collector, as the `oracle-g1` variant does.
+pub fn is_g1() -> bool {
+    dxfeed_graal::system::get_build_info(dxfeed_graal::system::build_info::GC)
+        .unwrap()
+        .is_some_and(|gc| gc.contains("G1"))
+}
+
+/// Runs `scenario` in a child process; returns its exit status, stdout and stderr. Panics if it runs no test or does
+/// not exit within 60 seconds.
+fn run_scenario(scenario: &str) -> (ExitStatus, String, String) {
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args([scenario, "--exact", "--ignored", "--nocapture"])
         .env(CHILD, "1")
@@ -65,14 +88,13 @@ pub fn run_child(scenario: &str) -> (String, String) {
         thread::sleep(Duration::from_millis(50));
     };
     let (stdout, stderr) = (stdout.join().unwrap(), stderr.join().unwrap());
-    assert!(status.success(), "{scenario} failed with {status}\n{stdout}\n{stderr}");
     // A scenario name that matches no test makes libtest run nothing and exit with 0. The header is printed before the
     // test starts, so it is also there when the scenario leaves through `process::exit`.
     assert!(
         stdout.contains("running 1 test\n"),
         "{scenario} did not run exactly one test\n{stdout}\n{stderr}"
     );
-    (stdout, stderr)
+    (status, stdout, stderr)
 }
 
 /// Whether this process is a child that runs a scenario.

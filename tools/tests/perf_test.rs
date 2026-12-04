@@ -151,11 +151,24 @@ fn perf_test_reports_the_isolate() {
     let mut child = child.lock().unwrap();
     let _ = child.kill();
     let _ = child.wait();
-    // The SDK builds use the Serial GC, which gives every value.
+    // The Serial GC of the SDK builds gives every value; the G1 GC of the oracle-g1 variant no collections.
     assert_eq!(isolate.len(), 3, "{isolate:?}");
+    let g1 = dxfeed_graal::system::get_build_info(dxfeed_graal::system::build_info::GC)
+        .unwrap()
+        .is_some_and(|gc| gc.contains("G1"));
     let heap = Regex::new(r"^  Isolate heap used              : [0-9]+\.[0-9]{3} \(MByte\)$").unwrap();
-    let count = Regex::new(r"^  Isolate GC count \(young/full\)  : [0-9]+ / [0-9]+$").unwrap();
-    let time = Regex::new(r"^  Isolate GC time \(young/full\)   : [0-9]+ ms / [0-9]+ ms$").unwrap();
+    let (count, time) = if g1 {
+        (
+            r"^  Isolate GC count \(young/full\)  : n/a / n/a$",
+            r"^  Isolate GC time \(young/full\)   : n/a / n/a$",
+        )
+    } else {
+        (
+            r"^  Isolate GC count \(young/full\)  : [0-9]+ / [0-9]+$",
+            r"^  Isolate GC time \(young/full\)   : [0-9]+ ms / [0-9]+ ms$",
+        )
+    };
+    let (count, time) = (Regex::new(count).unwrap(), Regex::new(time).unwrap());
     assert!(heap.is_match(&isolate[0]), "{isolate:?}");
     assert!(count.is_match(&isolate[1]), "{isolate:?}");
     assert!(time.is_match(&isolate[2]), "{isolate:?}");

@@ -5,6 +5,9 @@
 //! pinned SHA-256 and unpacked into `OUT_DIR` (feature `download`). With `DXFEED_GRAAL_SDK_CACHE_DIR` the verified
 //! archive is kept in that directory and reused by later builds after its digest is checked again. Linking always
 //! points at `OUT_DIR`, so cargo puts the library on the loader path for `cargo run` and `cargo test`.
+//!
+//! `DXFEED_GRAAL_SDK_VARIANT` selects the archive to download: `ce` (the default), `oracle` or `oracle-g1`. The crate
+//! sees the variant it links as `SDK_VARIANT`, `custom` for an SDK from `DXFEED_GRAAL_SDK_DIR`.
 
 use std::env;
 use std::fs;
@@ -21,6 +24,10 @@ mod retry;
 const SDK_VERSION: &str = "3.20.0";
 const LIB_NAME: &str = "DxFeedGraalNativeSdk";
 const SDK_DIR_VAR: &str = "DXFEED_GRAAL_SDK_DIR";
+/// The variant of the SDK archive to download; unset or empty means `ce`.
+const VARIANT_VAR: &str = "DXFEED_GRAAL_SDK_VARIANT";
+/// The variable through which `src/lib.rs` gets the variant it is built with.
+const VARIANT_RUSTC_ENV: &str = "DXFEED_GRAAL_SYS_SDK_VARIANT";
 /// An absolute directory where downloaded archives are kept across builds; unset or empty means no cache.
 const CACHE_DIR_VAR: &str = "DXFEED_GRAAL_SDK_CACHE_DIR";
 /// Overrides the expected archive digest; only for testing the digest check.
@@ -30,42 +37,77 @@ const SHA256_OVERRIDE_VAR: &str = "DXFEED_GRAAL_SDK_SHA256";
 /// headers, so an SDK with other headers must not be linked.
 const HEADERS_SHA256: &str = "3b96ff29e90a569fc5be92880a1ee532675a6b807662c624a354c7b34c2ad285";
 
-/// Supported targets: (`target_os`, `target_arch`, `target_env`, archive platform, archive SHA-256).
+/// Supported targets: (`target_os`, `target_arch`, `target_env`, Rust target, archive platform).
 const PLATFORMS: &[(&str, &str, &str, &str, &str)] = &[
+    ("windows", "x86_64", "msvc", "x86_64-pc-windows-msvc", "amd64-windows"),
+    ("linux", "x86_64", "gnu", "x86_64-unknown-linux-gnu", "amd64-linux"),
+    ("linux", "aarch64", "gnu", "aarch64-unknown-linux-gnu", "aarch64-linux"),
+    ("macos", "x86_64", "", "x86_64-apple-darwin", "x86_64-osx"),
+    ("macos", "aarch64", "", "aarch64-apple-darwin", "aarch64-osx"),
+];
+
+/// SHA-256 of the release archives: (archive platform, variant, digest). The release has an archive of a variant for
+/// the platforms listed here only.
+const ARCHIVES: &[(&str, Variant, &str)] = &[
     (
-        "windows",
-        "x86_64",
-        "msvc",
         "amd64-windows",
+        Variant::Ce,
         "3b91aaa3f4067c4aabb3f7f2fe8123ded43bf67c10d6364226acbcd7b713fba9",
     ),
     (
-        "linux",
-        "x86_64",
-        "gnu",
         "amd64-linux",
+        Variant::Ce,
         "e25b24a8255efbbb9d5b46c7dc6fba1d53a177b353301682ad705b46ecae153a",
     ),
     (
-        "linux",
-        "aarch64",
-        "gnu",
         "aarch64-linux",
+        Variant::Ce,
         "0238ccd3755509d049e5536f3e185fb98926684eab97d64e587f4dd9db40daf2",
     ),
     (
-        "macos",
-        "x86_64",
-        "",
         "x86_64-osx",
+        Variant::Ce,
         "0550a81d9d49696bb8c982b7416143a2dd26763fe823cf93606fb9d4776f7deb",
     ),
     (
-        "macos",
-        "aarch64",
-        "",
         "aarch64-osx",
+        Variant::Ce,
         "6fbf39da2eec26fe78a0e64bd048909da2137873c50ae853494e09725c4be6d2",
+    ),
+    (
+        "amd64-windows",
+        Variant::Oracle,
+        "65c18a0c5580ada71588aba9243e5313de9f2e35c36cc44000a4a84d5f3afeb3",
+    ),
+    (
+        "amd64-linux",
+        Variant::Oracle,
+        "a0a950f0eee5120655936543e08e4837e9124bb0739d1d9ed5a8db2cb1ea6c77",
+    ),
+    (
+        "aarch64-linux",
+        Variant::Oracle,
+        "d35c1ca2b4711e5c055553d8347e1a900398564749cf467d72ad0671bcc9acfd",
+    ),
+    (
+        "aarch64-osx",
+        Variant::Oracle,
+        "86adc76861ffa297efdaad6574b33062833575864ea44540b3b40f2a374a5412",
+    ),
+    (
+        "amd64-linux",
+        Variant::OracleG1,
+        "ebeb22dbe077aafc82877f01a08e52ca9f163dee929fcf37ad9f363d2ce1ba1c",
+    ),
+    (
+        "aarch64-linux",
+        Variant::OracleG1,
+        "ed0d7593878cc9da19b1a1967f688cc9911f2c6da0b3b0c6624808fe4881945e",
+    ),
+    (
+        "aarch64-osx",
+        Variant::OracleG1,
+        "45bf99a15bcb1b7cf8b03f4f39b0b7949e1691541f36d9954b9ca28a83a782f7",
     ),
 ];
 
@@ -85,6 +127,12 @@ fn run() -> Result<()> {
     println!("cargo::rerun-if-env-changed={SDK_DIR_VAR}");
     println!("cargo::rerun-if-env-changed={CACHE_DIR_VAR}");
     println!("cargo::rerun-if-env-changed={SHA256_OVERRIDE_VAR}");
+    println!("cargo::rerun-if-env-changed={VARIANT_VAR}");
+    // The variant is set before anything else, so that `SDK_VARIANT` compiles on docs.rs too.
+    let variant = Variant::from_env()?;
+    let sdk_dir = env::var_os(SDK_DIR_VAR);
+    let label = if sdk_dir.is_some() { "custom" } else { variant.name() };
+    println!("cargo::rustc-env={VARIANT_RUSTC_ENV}={label}");
     if env::var_os("DOCS_RS").is_some() {
         return Ok(());
     }
@@ -92,15 +140,21 @@ fn run() -> Result<()> {
     let target = Target::from_env()?;
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR is not set")?);
 
-    let (lib_dir, include_dir) = match env::var_os(SDK_DIR_VAR) {
+    let (lib_dir, include_dir) = match sdk_dir {
         Some(dir) => {
+            if variant != Variant::Ce {
+                println!(
+                    "cargo::warning={VARIANT_VAR}={} is ignored: {SDK_DIR_VAR} gives the SDK",
+                    variant.name()
+                );
+            }
             let sdk = PathBuf::from(dir);
             println!("cargo::rerun-if-changed={}", sdk.display());
             check_sdk(&sdk, &target)?;
             (copy_libraries(&sdk, &target, &out_dir)?, sdk)
         }
         None => {
-            let sdk = download_sdk(&target, &out_dir)?;
+            let sdk = download_sdk(&Archive::new(&target, variant)?, &out_dir)?;
             check_sdk(&sdk, &target)?;
             (sdk.clone(), sdk)
         }
@@ -111,14 +165,58 @@ fn run() -> Result<()> {
     println!("cargo::metadata=lib_dir={}", lib_dir.display());
     println!("cargo::metadata=include_dir={}", include_dir.display());
     println!("cargo::metadata=sdk_version={SDK_VERSION}");
+    println!("cargo::metadata=sdk_variant={label}");
     Ok(())
+}
+
+/// A variant of the SDK archives (`DXFEED_GRAAL_SDK_VARIANT`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Variant {
+    /// The regular archive, built by GraalVM Community Edition.
+    Ce,
+    /// The `-oracle` archive, built by Oracle GraalVM with `-O3`.
+    Oracle,
+    /// The `-oracle-g1` archive: as `-oracle`, with the G1 garbage collector.
+    OracleG1,
+}
+
+impl Variant {
+    const ALL: [Self; 3] = [Self::Ce, Self::Oracle, Self::OracleG1];
+
+    /// The value of `DXFEED_GRAAL_SDK_VARIANT`, unset or empty for `Ce`.
+    fn from_env() -> Result<Self> {
+        let Some(value) = env::var_os(VARIANT_VAR).filter(|value| !value.is_empty()) else {
+            return Ok(Self::Ce);
+        };
+        let value = value.to_string_lossy();
+        Self::ALL
+            .into_iter()
+            .find(|variant| variant.name() == value)
+            .ok_or_else(|| format!("unknown {VARIANT_VAR}={value}: use ce, oracle or oracle-g1"))
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ce => "ce",
+            Self::Oracle => "oracle",
+            Self::OracleG1 => "oracle-g1",
+        }
+    }
+
+    /// The end of the archive name after the platform.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Ce => "",
+            Self::Oracle => "-oracle",
+            Self::OracleG1 => "-oracle-g1",
+        }
+    }
 }
 
 struct Target {
     os: String,
+    triple: &'static str,
     platform: &'static str,
-    #[cfg_attr(not(feature = "download"), allow(dead_code))]
-    sha256: &'static str,
 }
 
 impl Target {
@@ -132,13 +230,12 @@ impl Target {
         PLATFORMS
             .iter()
             .find(|(o, a, e, _, _)| *o == os && *a == arch && *e == target_env)
-            .map(|&(_, _, _, platform, sha256)| Target { os, platform, sha256 })
+            .map(|&(_, _, _, triple, platform)| Target { os, triple, platform })
             .ok_or_else(|| {
                 format!(
-                    "dxFeed Graal Native SDK {SDK_VERSION} has no build for target {}; supported targets: \
-                     x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-apple-darwin, \
-                     aarch64-apple-darwin",
-                    var("TARGET")
+                    "dxFeed Graal Native SDK {SDK_VERSION} has no build for target {}; supported targets: {}",
+                    var("TARGET"),
+                    targets_with(Variant::Ce)
                 )
             })
     }
@@ -217,35 +314,72 @@ fn copy_libraries(sdk: &Path, target: &Target, out_dir: &Path) -> Result<PathBuf
     Ok(lib_dir)
 }
 
-fn archive_name(target: &Target) -> String {
-    format!("graal-native-sdk-{SDK_VERSION}-{}", target.platform)
+/// The Rust targets that have an archive of `variant`, separated by `, `.
+fn targets_with(variant: Variant) -> String {
+    PLATFORMS
+        .iter()
+        .filter(|&&(_, _, _, _, platform)| ARCHIVES.iter().any(|&(p, v, _)| p == platform && v == variant))
+        .map(|&(_, _, _, triple, _)| triple)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// A release archive of the SDK.
+struct Archive {
+    /// The file name without `.zip`.
+    name: String,
+    #[cfg_attr(not(feature = "download"), allow(dead_code))]
+    sha256: &'static str,
+}
+
+impl Archive {
+    /// The archive of `variant` for the target; an error if the release has none.
+    fn new(target: &Target, variant: Variant) -> Result<Self> {
+        let sha256 = ARCHIVES
+            .iter()
+            .find(|&&(platform, v, _)| platform == target.platform && v == variant)
+            .map(|&(_, _, sha256)| sha256)
+            .ok_or_else(|| {
+                format!(
+                    "dxFeed Graal Native SDK {SDK_VERSION} has no {} archive for {}, only for {}; set {VARIANT_VAR} to \
+                     another variant, or unset it for the regular (ce) archive",
+                    variant.name(),
+                    target.triple,
+                    targets_with(variant)
+                )
+            })?;
+        Ok(Self {
+            name: format!("graal-native-sdk-{SDK_VERSION}-{}{}", target.platform, variant.suffix()),
+            sha256,
+        })
+    }
 }
 
 #[cfg(not(feature = "download"))]
-fn download_sdk(target: &Target, _out_dir: &Path) -> Result<PathBuf> {
+fn download_sdk(archive: &Archive, _out_dir: &Path) -> Result<PathBuf> {
     Err(format!(
         "set {SDK_DIR_VAR} to an unpacked {}.zip, or enable the `download` feature",
-        archive_name(target)
+        archive.name
     ))
 }
 
 /// Downloads, verifies and unpacks the release archive into `OUT_DIR`, once. With a cache directory the archive is
 /// taken from it, or downloaded into it, and kept there.
 #[cfg(feature = "download")]
-fn download_sdk(target: &Target, out_dir: &Path) -> Result<PathBuf> {
-    let name = archive_name(target);
-    let sdk = out_dir.join(&name);
+fn download_sdk(archive: &Archive, out_dir: &Path) -> Result<PathBuf> {
+    let name = &archive.name;
+    let sdk = out_dir.join(name);
     if sdk.is_dir() {
         return Ok(sdk);
     }
     let source = Source {
         url: format!("https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/download/v{SDK_VERSION}/{name}.zip"),
-        expected: env::var(SHA256_OVERRIDE_VAR).unwrap_or_else(|_| target.sha256.to_owned()),
+        expected: env::var(SHA256_OVERRIDE_VAR).unwrap_or_else(|_| archive.sha256.to_owned()),
     };
 
     let cache_dir = cache_dir()?;
     let archive = match &cache_dir {
-        Some(dir) => cached_archive(&source, dir, &name)?,
+        Some(dir) => cached_archive(&source, dir, name)?,
         None => {
             let archive = out_dir.join(format!("{name}.zip"));
             source.fetch(&out_dir.join(format!("{name}.zip.part")), &archive)?;

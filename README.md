@@ -26,6 +26,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 - [Requirements](#requirements)
 - [Installation](#installation)
   * [Getting the SDK](#getting-the-sdk)
+  * [SDK Variants](#sdk-variants)
   * [Running and Deployment](#running-and-deployment)
 - [Usage](#usage)
   * [How to connect to QD endpoint](#how-to-connect-to-qd-endpoint)
@@ -175,6 +176,7 @@ The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
   reuse; one that does not match is downloaded again with a warning. Without the variable nothing is written outside
   the build directory.
 - With `--no-default-features` and no `DXFEED_GRAAL_SDK_DIR`, the build fails.
+- `DXFEED_GRAAL_SDK_VARIANT` selects the variant of the archive (see [SDK Variants](#sdk-variants)).
 
 The build fails if the SDK headers differ from those the committed bindings were generated from.
 `system::get_version()` returns the version of the loaded SDK library, `system::is_feature_supported` tells whether it
@@ -188,6 +190,43 @@ release of the SDK.
 The cargo feature `stream`, off by default, implements the `futures_core::Stream` trait for the event streams (see
 [Async](#async)).
 On docs.rs (`DOCS_RS` set) nothing is downloaded or linked.
+
+### SDK Variants
+
+The releases of the SDK have, besides the regular archives, variants built by Oracle GraalVM with the `-O3`
+optimization level. The `DXFEED_GRAAL_SDK_VARIANT` environment variable of the build selects the archive that the
+build script downloads:
+
+| Value              | Archive                                               | Targets                                                                                       |
+|--------------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------|
+| `ce` (the default) | `graal-native-sdk-<version>-<platform>.zip`           | all                                                                                           |
+| `oracle`           | `graal-native-sdk-<version>-<platform>-oracle.zip`    | `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin` |
+| `oracle-g1`        | `graal-native-sdk-<version>-<platform>-oracle-g1.zip` | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`                 |
+
+```powershell
+$env:DXFEED_GRAAL_SDK_VARIANT = "oracle"
+cargo build --release
+```
+
+- On NetTest of the C++ API (SDK 3.19.0, Windows x64) the `oracle` variant publishes ~20 % more events per second
+  and spends ~20 % less CPU per received event than `ce`, with ~30 % lower latency.
+- The library is larger: `DxFeedGraalNativeSdk.dll` of `oracle` is 94 MB instead of 54 MB.
+- Each archive is checked against its pinned SHA-256. An unknown value, or a variant without an archive for the
+  target, fails the build. A change of the variable makes the build script run again.
+- `DXFEED_GRAAL_SDK_DIR` gives the SDK itself, of any variant: a known variant is ignored then, with a warning; an
+  unknown value still fails the build.
+- `dxfeed_graal_sys::SDK_VARIANT` is the variant the crate links (`custom` for `DXFEED_GRAAL_SDK_DIR`);
+  `system::get_build_info` tells the runtime of the loaded library: `build_info::VENDOR` starts with `Oracle GraalVM`
+  for both Oracle variants, and `build_info::GC` names the G1 GC for `oracle-g1`.
+- With `oracle-g1`, a wrong heap size among the isolate arguments (`system::set_isolate_arguments`), such as
+  `-Xmx64q`, ends the process with the message of the SDK instead of failing the creation of the isolate. The garbage
+  collection values of `system::get_runtime_statistics()` are `None` on G1. A process has one isolate of the SDK, as
+  the Rust API always creates.
+- A process loads one SDK library: do not mix executables or libraries built with different variants.
+- The variants are built by Oracle GraalVM, which is distributed under the
+  [GraalVM Free Terms and Conditions](https://www.oracle.com/downloads/licenses/graal-free-license.html); check that
+  they suit your use before you redistribute the library. The release archives of the Tools and Samples have the `ce`
+  SDK.
 
 ### Running and Deployment
 

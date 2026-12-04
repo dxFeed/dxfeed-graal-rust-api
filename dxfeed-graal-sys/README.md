@@ -11,6 +11,11 @@ gets the SDK library for the target:
 - otherwise (the default feature `download`) from the GitHub release of the SDK, verified against a pinned SHA-256;
   `DXFEED_GRAAL_SDK_CACHE_DIR`, an absolute directory, keeps the archive across builds.
 
+`DXFEED_GRAAL_SDK_VARIANT` selects the archive to download: `ce` (the default, the regular archive), `oracle` (built by
+Oracle GraalVM with `-O3`; Windows x64, Linux x64 and arm64, macOS arm64) or `oracle-g1` (the same with the G1 garbage
+collector; Linux x64 and arm64, macOS arm64). `SDK_VARIANT` tells which one the crate links. See
+[SDK Variants](https://github.com/dxFeed/dxfeed-graal-rust-api#sdk-variants) for their limits.
+
 Supported targets: `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
 `x86_64-apple-darwin` and `aarch64-apple-darwin`. See the
 [repository](https://github.com/dxFeed/dxfeed-graal-rust-api) for the requirements of each platform.
