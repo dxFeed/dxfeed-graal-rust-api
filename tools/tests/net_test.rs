@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
@@ -152,8 +153,20 @@ fn run(args: &[&str]) -> Outcome {
     Tool::start(args).finish()
 }
 
+/// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
+/// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the tool;
+/// it is distinct within the test binary.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    const FIRST: u32 = 20000;
+    const COUNT: u32 = 12000;
+    let offset = std::process::id() % 500 * 20;
+    loop {
+        let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
+        if TcpListener::bind(("0.0.0.0", port)).is_ok() && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 fn now_millis() -> i64 {

@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -22,7 +22,7 @@ struct QuotePublisher {
 
 impl QuotePublisher {
     fn start(symbol: &'static str) -> Self {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = free_port();
         let endpoint = DXEndpoint::create_with_role(Role::Publisher).unwrap();
         endpoint.connect(&format!(":{port}")).unwrap();
         let publisher = endpoint.get_publisher();
@@ -57,6 +57,22 @@ impl Drop for QuotePublisher {
             let _ = thread.join();
         }
         let _ = self.endpoint.close_and_await_termination();
+    }
+}
+
+/// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
+/// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the
+/// publisher; it is distinct within the test binary.
+fn free_port() -> u16 {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    const FIRST: u32 = 20000;
+    const COUNT: u32 = 12000;
+    let offset = std::process::id() % 500 * 20;
+    loop {
+        let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
+        if TcpListener::bind(("0.0.0.0", port)).is_ok() && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
     }
 }
 
