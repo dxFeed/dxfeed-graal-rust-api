@@ -118,8 +118,11 @@ fn data_with_the_secrets_masked_and_a_report() {
         "3",
         "-o",
         report_name,
+        "-p",
+        "app.secret=s3 cr3t",
     ]);
     for expected in [
+        "Properties: app.secret=***\n".to_owned(),
         format!("=== Address: {address}[user=***,password=***]\n"),
         format!("  {address}: resolved to 1 IP address(es)\n"),
         "    127.0.0.1: TCP connected in ".to_owned(),
@@ -134,7 +137,7 @@ fn data_with_the_secrets_masked_and_a_report() {
     }
     // Quotes have no event flags.
     assert!(!out.contains("    flags: "), "{out}");
-    assert!(!out.contains("s3cr3t"), "{out}");
+    assert!(!out.contains("cr3t"), "{out}");
     assert_eq!(code, Some(0), "{out}");
 
     let text = std::fs::read_to_string(&report.0).unwrap();

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use dxfeed_graal::system::{self, build_info};
 use dxfeed_graal::{DXEndpoint, MessageConnector};
 
-use crate::redact::redact;
+use crate::redact::{redact, redact_arguments};
 
 use super::Status;
 use super::cli::{IMPLEMENTATION, Mode, Options, SPEC_VERSION, role_name};
@@ -672,16 +672,7 @@ pub fn format_summary(options: &Options, info: &ToolInfo, result: &RunResult) ->
         ("name", json_string(&options.name)),
         // The arguments, the addresses and the error keep no login, password or token: `-Ddxfeed.password=...` and
         // `[login=...]` are masked.
-        (
-            "args",
-            string_array(
-                &options
-                    .arguments
-                    .iter()
-                    .map(|argument| redact(argument))
-                    .collect::<Vec<_>>(),
-            ),
-        ),
+        ("args", string_array(&redact_arguments(&options.arguments))),
         ("config", config_of(options)),
         ("start_epoch_ns", report.start_epoch_nanos.to_string()),
         ("end_epoch_ns", report.end_epoch_nanos.to_string()),
@@ -1029,7 +1020,7 @@ mod tests {
         let args = [
             "p",
             "tls+me:pa55@host:7001[login=entitle:abc1]",
-            "-Ddxfeed.password=s3cr3t",
+            "-Ddxfeed.password=s3 cr3t,x",
             "-Ddxfeed.user=me",
             "-S",
             "100",
@@ -1055,7 +1046,7 @@ mod tests {
         assert_eq!(value["config"]["address"], "tls+***@host:7001[login=***]");
         assert_eq!(value["connectors"][1]["address"], "***@127.0.0.1:7002[password=***]");
         assert_eq!(value["error"], "cannot connect to host:7001[token=***]");
-        for secret in ["pa55", "abc1", "s3cr3t", "pa66", "pa77", "t0k"] {
+        for secret in ["pa55", "abc1", "cr3t", "pa66", "pa77", "t0k"] {
             assert!(!text.contains(secret), "{secret}: {text}");
         }
     }

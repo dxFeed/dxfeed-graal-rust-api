@@ -21,7 +21,7 @@ use dxfeed_graal::{
 use crate::args::{self, Arg, Parsed, optional, required};
 use crate::console;
 use crate::help::Info;
-use crate::redact::redact;
+use crate::redact::{redact, redact_arguments};
 
 use self::verdict::{Kind, LastError, Pair, Verdict};
 
@@ -121,6 +121,8 @@ fn diagnose(args: &Parsed) -> Result<u8, Box<dyn Error>> {
     ));
     p.line(format!("Duration: {} s per address", diagnosis.duration.as_secs()));
     if let Some(properties) = args.get(Arg::Properties) {
+        // A property is masked whole, blanks included, before the line is masked as a text.
+        let properties = redact_arguments(&properties.split(',').collect::<Vec<_>>()).join(",");
         p.line(format!("Properties: {properties}"));
     }
     p.line(format!("dxFeed Graal Rust API: {}", env!("CARGO_PKG_VERSION")));
