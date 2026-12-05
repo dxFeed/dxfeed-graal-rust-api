@@ -37,7 +37,7 @@ pub fn redact(text: &str) -> String {
                     j += 1;
                 }
                 out.extend_from_slice(MASKED.as_bytes());
-                i = value_end(bytes, j);
+                i = value_end(bytes, j, in_brackets(bytes, i));
                 continue;
             }
             b'@' => {
@@ -101,20 +101,65 @@ fn is_secret_key(key: &[u8]) -> bool {
             .any(|suffix| last.ends_with(suffix.as_bytes()))
 }
 
+/// Whether the `=` at index `i` is inside the brackets of the properties of an address, as `host:7300[password=x]`:
+/// an opening bracket before it is not closed yet.
+fn in_brackets(bytes: &[u8], i: usize) -> bool {
+    let open = bytes[..i].iter().rposition(|&c| c == b'[');
+    let close = bytes[..i].iter().rposition(|&c| c == b']');
+    open > close
+}
+
 /// The index after the value that starts at index `j`: a quoted value ends after its closing quote, or at the end of
-/// the text without one; another value ends before a comma, a closing bracket, a quote or a space.
-fn value_end(bytes: &[u8], j: usize) -> usize {
+/// the text without one; another value ends before a comma, a closing bracket, a quote or a space, and in `brackets`
+/// it ends only before a comma, a closing bracket, a quote or a line break, since a password may have blanks.
+fn value_end(bytes: &[u8], j: usize, brackets: bool) -> usize {
     if let Some(&quote) = bytes.get(j).filter(|&&c| c == b'"' || c == b'\'') {
         return match bytes[j + 1..].iter().position(|&c| c == quote) {
             Some(end) => j + 1 + end + 1,
             None => bytes.len(),
         };
     }
+    let ends = |c: u8| matches!(c, b',' | b']' | b'"' | b'\'' | b'\n' | b'\r') || (!brackets && is_space(c));
     let mut j = j;
-    while j < bytes.len() && !matches!(bytes[j], b',' | b']' | b'"' | b'\'') && !is_space(bytes[j]) {
+    while j < bytes.len() && !ends(bytes[j]) {
         j += 1;
     }
     j
+}
+
+/// Masks the secrets of the arguments of a command line or of the items of a list. Unlike [`redact`] of a whole text,
+/// the value of a secret property or option is the rest of its argument, blanks and commas included, as in
+/// `-Ddxfeed.password=a b,c`; and the argument after a secret option without a value, as `x` in `--password x`, is
+/// masked whole.
+pub fn redact_arguments<S: AsRef<str>>(arguments: &[S]) -> Vec<String> {
+    let mut masked = Vec::with_capacity(arguments.len());
+    let mut secret_next = false;
+    for argument in arguments {
+        let argument = argument.as_ref();
+        if std::mem::take(&mut secret_next) {
+            masked.push(MASKED.to_owned());
+            continue;
+        }
+        match argument.find('=') {
+            Some(eq) if is_whole_secret_key(&argument[..eq]) => {
+                let value = &argument[eq + 1..];
+                let blanks = value.len() - value.trim_start_matches([' ', '\t']).len();
+                masked.push(format!("{}={}{MASKED}", &argument[..eq], &value[..blanks]));
+            }
+            None if argument.starts_with('-') && is_whole_secret_key(argument) => {
+                secret_next = true;
+                masked.push(argument.to_owned());
+            }
+            _ => masked.push(redact(argument)),
+        }
+    }
+    masked
+}
+
+/// Whether the whole `text`, without the blanks around it, is a key whose value is secret.
+fn is_whole_secret_key(text: &str) -> bool {
+    let key = text.trim_matches([' ', '\t']).as_bytes();
+    key.iter().all(|&c| is_key_char(c)) && is_secret_key(key)
 }
 
 fn is_user_info_boundary(c: u8) -> bool {
@@ -122,19 +167,21 @@ fn is_user_info_boundary(c: u8) -> bool {
 }
 
 /// Where the user information of an address starts in the output written before an `@`: after a scheme (`//`), a
-/// codec (`+`) or a path (`/`) within the fragment after the last boundary character. There is user information only
-/// when it has a colon, that is a password.
+/// codec (`+`) or a path (`/`) within the fragment after the last boundary character. There is user information when
+/// it has a colon, that is a password, or when it follows the `//` of a URL, as a token in `wss://token@host`.
 fn user_info_start(out: &[u8]) -> Option<usize> {
     let mut f = out.len();
     while f > 0 && !is_user_info_boundary(out[f - 1]) {
         f -= 1;
     }
     let fragment = &out[f..];
-    let mut start = fragment
-        .windows(2)
-        .rposition(|w| w == b"//")
-        .map_or(0, |slashes| slashes + 2);
-    let colon = fragment[start..].iter().position(|&c| c == b':')?;
+    let slashes = fragment.windows(2).rposition(|w| w == b"//");
+    let mut start = slashes.map_or(0, |slashes| slashes + 2);
+    let Some(colon) = fragment[start..].iter().position(|&c| c == b':') else {
+        // The user information of a URL ends its authority, before any path.
+        let url_user = slashes.is_some() && start < fragment.len() && !fragment[start..].contains(&b'/');
+        return url_user.then_some(f + start);
+    };
     if let Some(cut) = fragment[start..start + colon]
         .iter()
         .rposition(|&c| c == b'+' || c == b'/')
@@ -202,8 +249,37 @@ mod tests {
             ("api_key=a x-api-key=b", "api_key=*** x-api-key=***"),
             ("-Duser=me -Dlogin=me", "-Duser=*** -Dlogin=***"),
             ("--login=me -Dauth=x", "--login=*** -Dauth=***"),
+            (
+                "host:7300[password=a b,login=c d] failed",
+                "host:7300[password=***,login=***] failed",
+            ),
+            ("x[a=1] password=a b", "x[a=1] password=*** b"),
+            ("dxlink:wss://t0ken@host/dxlink-ws", "dxlink:wss://***@host/dxlink-ws"),
+            ("https://t0ken@host:443", "https://***@host:443"),
         ] {
             assert_eq!(redact(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn arguments_are_masked() {
+        for (arguments, expected) in [
+            (
+                &["-Ddxfeed.password=a b,c", "-Duser=me", "--login = me"][..],
+                &["-Ddxfeed.password=***", "-Duser=***", "--login = ***"][..],
+            ),
+            (&["--password", "a b", "x"][..], &["--password", "***", "x"][..]),
+            (&["-p", "a=1,token=t u"][..], &["-p", "a=1,token=*** u"][..]),
+            (
+                &["password=a", "host:7300[login=b c]"][..],
+                &["password=***", "host:7300[login=***]"][..],
+            ),
+            (
+                &["password", "x", "-Dname=a b", "--token"][..],
+                &["password", "x", "-Dname=a b", "--token"][..],
+            ),
+        ] {
+            assert_eq!(redact_arguments(arguments), expected, "{arguments:?}");
         }
     }
 
@@ -213,6 +289,7 @@ mod tests {
             "Quote{AAPL, bid=1.5@Q}",
             "keyStore=a.jks",
             "user@host:7300",
+            "https://host/a@b wss://@host",
             "no secrets here",
             "=x",
             "-D=x -Dname=x --=x",
