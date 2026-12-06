@@ -224,6 +224,8 @@ fn six_months_before_keeps_the_day_or_takes_the_last_one_of_a_shorter_month() {
     assert_eq!(dates::six_months_before("20260831"), "20260228");
     assert_eq!(dates::six_months_before("20240831"), "20240229");
     assert_eq!(dates::six_months_before("20261231"), "20260630");
+    assert_eq!(dates::six_months_before("20260615"), "20251215");
+    assert_eq!(dates::six_months_before("20260731"), "20260131");
 
     let ago = dates::six_months_ago();
     assert_eq!(ago.len(), 8, "{ago}");

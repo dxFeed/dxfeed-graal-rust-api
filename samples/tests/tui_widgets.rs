@@ -142,15 +142,23 @@ fn a_falling_candle_is_red() {
 }
 
 #[test]
+fn a_body_that_ends_in_the_middle_of_a_row_ends_with_a_half_block() {
+    // Open 2.4 is half 3, the upper half of the second row from the bottom, and close 4 is half 7.
+    let candles = [candle(2.4, 5.0, 1.0, 4.0)];
+    let (symbols, _) = column(&render(CandleChart { candles: &candles }, 12, 5), 0);
+    assert_eq!(symbols, ["│", "█", "█", "▀", "│"]);
+    // Open 2 is half 2 and close 3.7 is half 6, the lower half of the second row from the top.
+    let candles = [candle(2.0, 5.0, 1.0, 3.7)];
+    let (symbols, _) = column(&render(CandleChart { candles: &candles }, 12, 5), 0);
+    assert_eq!(symbols, ["│", "▄", "█", "█", "│"]);
+}
+
+#[test]
 fn a_doji_has_a_body_of_one_cell() {
+    // Open and close 3 are half 5, the upper half of the middle row.
     let candles = [candle(3.0, 5.0, 1.0, 3.0)];
     let (symbols, _) = column(&render(CandleChart { candles: &candles }, 12, 5), 0);
-    let bodies = symbols
-        .iter()
-        .filter(|symbol| ["█", "▀", "▄"].contains(&symbol.as_str()))
-        .count();
-    assert_eq!(bodies, 1, "{symbols:?}");
-    assert_eq!(symbols.iter().filter(|symbol| *symbol == "│").count(), 4, "{symbols:?}");
+    assert_eq!(symbols, ["│", "│", "▀", "│", "│"]);
 }
 
 #[test]
