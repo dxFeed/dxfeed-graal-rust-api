@@ -7,11 +7,11 @@
 //! `cargo run --bin OrderBookModelSample -- --address demo.dxfeed.com:7300 --symbol AAPL --depth 5`.
 
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use dxfeed_graal::event::{Event, Order, OrderSource, Scope, Side};
 use dxfeed_graal::model::{OrderBookModel, OrderBookModelFilter};
-use dxfeed_graal::{DXEndpoint, DXPublisher, Role};
+use dxfeed_graal::{DXEndpoint, ManualExecutor, Role};
 
 const USAGE: &str = r#"
 Usage:
@@ -134,11 +134,20 @@ fn run_online(model: &OrderBookModel, address: &str, options: &Options) -> Resul
 
 /// Publishes individual orders on both sides and a composite buy order to a local hub, then prints the book with the
 /// filter COMPOSITE and with the filter of the arguments.
+///
+/// The model is not thread-safe, so the hub runs its tasks, the deliveries to the model included, on a manual executor
+/// of this thread, which reads the book between them.
 fn run_offline(model: &OrderBookModel, options: &Options) -> Result<()> {
-    let hub = DXEndpoint::create_with_role(Role::LocalHub)?;
-    let publisher = hub.get_publisher();
+    let executor = ManualExecutor::new()?;
+    let hub = DXEndpoint::new_builder()
+        .with_role(Role::LocalHub)
+        .with_executor(&executor)
+        .build()?;
     model.set_filter(OrderBookModelFilter::Composite)?;
     model.attach(&hub.get_feed())?;
+    // Runs the tasks of the attachment, so the subscription of the model is in the hub before the orders.
+    executor.process_all_pending()?;
+
     let symbol = options.symbol.as_str();
     let orders: Vec<Event> = vec![
         new_order(symbol, OrderSource::NTV, Scope::Order, Side::Buy, 1, 100.0, 10.0)?.into(),
@@ -146,33 +155,17 @@ fn run_offline(model: &OrderBookModel, options: &Options) -> Result<()> {
         new_order(symbol, OrderSource::NTV, Scope::Order, Side::Sell, 3, 102.0, 7.0)?.into(),
         new_order(symbol, OrderSource::DEFAULT, Scope::Composite, Side::Buy, 4, 99.0, 2.0)?.into(),
     ];
-    publish_until_not_empty(model, &publisher, &orders)?;
+    hub.get_publisher().publish_events(&orders)?;
+    executor.process_all_pending()?;
     print_model(model, options.depth)?;
 
     // The model keeps the orders of all scopes: the filter only chooses the ones it shows.
     model.set_filter(options.filter)?;
+    executor.process_all_pending()?;
     print_model(model, options.depth)?;
-    hub.close()?;
+    // Closing runs the tasks that the hub still has for the executor.
+    hub.close_and_await_termination()?;
     Ok(())
-}
-
-/// Publishes the orders until the book has an order, then once more: the orders published before the subscription
-/// of the model reaches the hub are lost, and the book shows only the orders that the filter chooses.
-fn publish_until_not_empty(model: &OrderBookModel, publisher: &DXPublisher, orders: &[Event]) -> Result<()> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        publisher.publish_events(orders)?;
-        std::thread::sleep(Duration::from_millis(50));
-        if !model.get_buy_orders()?.to_vec()?.is_empty() || !model.get_sell_orders()?.to_vec()?.is_empty() {
-            // The model ignores the orders it already has, and gets the ones of a later subscription.
-            publisher.publish_events(orders)?;
-            std::thread::sleep(Duration::from_millis(50));
-            return Ok(());
-        }
-        if Instant::now() > deadline {
-            return Err("the orders did not arrive".into());
-        }
-    }
 }
 
 fn new_order(
