@@ -171,3 +171,9 @@ test = false
 name = "ScheduleSample"
 path = "Schedule/ScheduleSample/main.rs"
 test = false
+
+[[bin]]
+name = "DXFeedTimeAndSalesSample"
+path = "UI/DXFeedTimeAndSalesSample/main.rs"
+test = false
+required-features = ["gui"]
