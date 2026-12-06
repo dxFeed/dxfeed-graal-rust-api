@@ -930,6 +930,22 @@ cd samples/API/PrintQuoteEventsSample
   demonstrates how to get the price levels and the quotes of a symbol for a period from the Order Reconstruction
   Service (ORCS) with `PriceLevelService`
 
+### UI
+
+The window samples need a display with OpenGL 2 or later (X11 or Wayland on Linux) and one of the system fonts they
+look for (Segoe UI or Arial on Windows, Helvetica, SF or Arial on macOS, DejaVu Sans, Liberation Sans or Noto Sans on
+Linux): they embed none. They build with the cargo feature `gui`, so the samples without it pull no window toolkit:
+
+```bash
+cd samples/UI/DXFeedTimeAndSalesSample
+cargo run --features gui --bin DXFeedTimeAndSalesSample
+```
+
+- [x] [DXFeedCandleChartSample](samples/UI/DXFeedCandleChartSample/main.rs)
+  draws the candles of a candle symbol from a from-time as a candlestick chart with `TimeSeriesTxModel`
+- [x] [DXFeedTimeAndSalesSample](samples/UI/DXFeedTimeAndSalesSample/main.rs)
+  shows the last trades of a symbol with `IndexedTxModel` and the description of the instrument from `Profile`
+
 ## Stability
 
 `dxfeed-graal` and `dxfeed-graal-build` follow [Semantic Versioning](https://semver.org) since 1.0.0: a patch release

@@ -113,10 +113,10 @@ it builds and checks the archives of the workspace version and keeps them as art
 `linux`, `windows` or `osx`: `.zip` on Windows, `.tar.gz` elsewhere. Each one holds a folder of the same name with
 `LICENSE` and `bin/`: the executables, the SDK library and, in the Samples archive, the `dxfeed.system.properties` of
 the samples that read the default feed. Build and check them locally from a release build, with the tool and the samples of
-the experimental tier:
+the experimental tier and the window and terminal samples:
 
 ```bash
-cargo build --release --locked -p dxfeed-graal-tools -p dxfeed-graal-samples --features dxfeed-graal-tools/experimental,dxfeed-graal-samples/experimental
+cargo build --release --locked -p dxfeed-graal-tools -p dxfeed-graal-samples --features dxfeed-graal-tools/experimental,dxfeed-graal-samples/experimental,dxfeed-graal-samples/gui,dxfeed-graal-samples/tui
 ```
 
 ```bash
