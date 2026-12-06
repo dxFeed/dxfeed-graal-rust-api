@@ -927,6 +927,8 @@ cargo run --features tui --bin TimeAndSalesConsoleSample -- AAPL
   order)
 - [x] [MarketDepthModelSample](samples/Model/MarketDepthModelSample/main.rs)
   demonstrates how to use the `MarketDepthModel`
+- [x] [OrderBookModelSample](samples/Model/OrderBookModelSample/main.rs)
+  demonstrates how to use the `OrderBookModel` to build an order book and choose its orders with a filter
 
 ### Schedule
 

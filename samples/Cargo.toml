@@ -165,6 +165,11 @@ path = "Model/PriceLevelBookSample/main.rs"
 test = false
 
 [[bin]]
+name = "OrderBookModelSample"
+path = "Model/OrderBookModelSample/main.rs"
+test = false
+
+[[bin]]
 name = "SimpleOrderBookSample"
 path = "Model/SimpleOrderBookSample/main.rs"
 test = false
