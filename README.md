@@ -875,9 +875,23 @@ cd samples/API/PrintQuoteEventsSample
 
 ### Console
 
+The terminal variants of the [UI](#ui) samples run in any terminal and build with the cargo feature `tui`. They take
+the whole screen, show the last message of the log of the SDK on their bottom line and quit on `q` or Esc:
+
+```bash
+cd samples/Console/TimeAndSalesConsoleSample
+cargo run --features tui --bin TimeAndSalesConsoleSample -- AAPL
+```
+
+- [x] [CandleChartConsoleSample](samples/Console/CandleChartConsoleSample/main.rs)
+  draws the newest candles of a candle symbol from a from-time as a candlestick chart in the terminal with
+  `TimeSeriesTxModel`
 - [x] [LastEventConsoleSample](samples/Console/LastEventConsoleSample/main.rs)
   demonstrates how to subscribe to various market events with the dxFeed API, cache them in memory, and take
   snapshots of these events based on user input
+- [x] [TimeAndSalesConsoleSample](samples/Console/TimeAndSalesConsoleSample/main.rs)
+  shows the last trades of a symbol in a table in the terminal with `IndexedTxModel` and the description of the
+  instrument from `Profile`
 
 ### File
 
