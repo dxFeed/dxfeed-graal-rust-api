@@ -1,3 +1,54 @@
+## v1.2.0
+
+* **\[MDAPI-698]\[RUST]** The Oracle and Oracle G1 variants of the SDK: the environment variable
+  `DXFEED_GRAAL_SDK_VARIANT` of the build selects the archive that `dxfeed-graal-sys` downloads, `ce` (the default),
+  `oracle` or `oracle-g1`, each checked against its pinned SHA-256. The Oracle variants are built by Oracle GraalVM
+  with `-O3`: on NetTest of the C++ API (Windows x64) the `oracle` variant publishes ~20 % more events per second
+  with ~30 % lower latency, and its library is larger. `dxfeed_graal_sys::SDK_VARIANT` names the variant the crate
+  links. See SDK Variants in the README.
+    * `dxfeed-graal-sys` 1.2.0+sdk.3.20.0: the same bindings of the SDK 3.20.0, plus `SDK_VARIANT`.
+* **\[MDAPI-697]\[RUST]** The tape writer of the SDK (module `tape`, with the cargo feature `experimental`) writes
+  QD tapes, binary or text, without an endpoint and without the isolate: the same bytes that QD writes for the same
+  records. `TapeRecord` finds a record of the default dxFeed scheme and lists its fields, `TapeWriter` writes records
+  and batches, and `Error::Tape` reports the outcome of each record of a failed batch. See Tape Writer in the README
+  and `TapeWriterSample`.
+* **\[MDAPI-699]\[RUST]** `InstrumentProfileHandle` keeps an instrument profile in the SDK: the IPF reader, the
+  writer, the collector with its listeners, and the schedule lookups take and give handles next to the Rust copies,
+  so a large IPF file is read, filtered, written and looked up without copying every profile, a few times faster.
+    * **\[MDAPI-709]\[RUST]** The collector keeps the profiles it stores unchanged: `view_as_handles` gives
+      `CollectedInstrumentProfile`, a read-only handle, and `update_instrument_profile_handle(s)` take the handles
+      by value.
+* **\[MDAPI-696]\[RUST]** `Tools Diagnose` checks the way to the data of an address step by step: DNS, a TCP
+  connect to each IP address, the states and the connection errors of the endpoint, the events of each type and the
+  last event per symbol. It prints a report with a verdict, which is also the exit code: 0 DATA, 2 PARTIAL DATA,
+  3 CONNECTED, NO DATA, 4 CANNOT CONNECT, 5 CANNOT RESOLVE, 1 an error. `--compare <address>` diagnoses a second
+  address, `-o` writes the report to a file. It needs the cargo feature `experimental`, which the release archives
+  have.
+* **\[MDAPI-705]\[RUST]** The Tools mask logins, passwords and tokens: in the summary of `NetTest` (its arguments,
+  the address and the connector addresses), in the error texts of every tool, in the background errors of `PerfTest`
+  and `Tape`, and in `-D` properties and options such as `-Duser=`, `--login=` and `--password x`.
+* **\[MDAPI-695]\[RUST]** `LoginHandlerSample` (cargo feature `experimental`): a login handler answers the login
+  request of the server from another thread and renews the token every 3 seconds; without an address it runs
+  offline against a local publisher that requires a login.
+* **\[MDAPI-723]\[RUST]** The samples of the last trades and of a candle chart, as windows (`DXFeedTimeAndSalesSample`,
+  `DXFeedCandleChartSample`, cargo feature `gui`, built with egui) and in the terminal
+  (`TimeAndSalesConsoleSample`, `CandleChartConsoleSample`, cargo feature `tui`, built with ratatui). The release
+  Samples archives have them.
+* **\[MDAPI-741]\[RUST]** `OrderBookModelSample` builds an order book with `OrderBookModel` and chooses its orders
+  with a filter and a lot size; without an address it runs offline against a local hub.
+* **\[MDAPI-734]\[RUST]** Tests: the NetTest tape test reads the sequence of the last Trade line also when the
+  millisecond of the trade time is 0.
+
+### For integrators
+
+* The API only grows; `dxfeed-graal-sys` is 1.2.0+sdk.3.20.0 (dxFeed Graal Native SDK 3.20.0, the same as 1.1.0).
+* A process loads one SDK library: do not mix executables or libraries built with different SDK variants. With
+  `oracle-g1`, the garbage collection values of `system::get_runtime_statistics()` are `None`, and a wrong heap size
+  among the isolate arguments ends the process instead of failing the creation of the isolate.
+* The window samples of the release archives need a display with OpenGL 2 or later (X11 or Wayland on Linux) and a
+  system font (Segoe UI or Arial on Windows; Helvetica, SF or Arial on macOS; DejaVu Sans, Liberation Sans or Noto
+  Sans on Linux).
+
 ## v1.1.0
 
 * **\[MDAPI-686]\[RUST]** Migrated to dxFeed Graal Native SDK v3.20.0 (QDS 3.359).
