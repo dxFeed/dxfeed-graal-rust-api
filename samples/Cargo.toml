@@ -92,9 +92,21 @@ path = "Candle/FetchDailyCandlesSample/main.rs"
 test = false
 
 [[bin]]
+name = "CandleChartConsoleSample"
+path = "Console/CandleChartConsoleSample/main.rs"
+test = false
+required-features = ["tui"]
+
+[[bin]]
 name = "LastEventConsoleSample"
 path = "Console/LastEventConsoleSample/main.rs"
 test = false
+
+[[bin]]
+name = "TimeAndSalesConsoleSample"
+path = "Console/TimeAndSalesConsoleSample/main.rs"
+test = false
+required-features = ["tui"]
 
 [[bin]]
 name = "ConvertTapeFileSample"
@@ -183,3 +195,9 @@ name = "DXFeedTimeAndSalesSample"
 path = "UI/DXFeedTimeAndSalesSample/main.rs"
 test = false
 required-features = ["gui"]
+
+# The widgets of the terminal samples, rendered without a terminal.
+[[test]]
+name = "tui_widgets"
+path = "tests/tui_widgets.rs"
+required-features = ["tui"]

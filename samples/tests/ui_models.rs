@@ -2,6 +2,8 @@
 
 #[path = "../UI/common/candle_list.rs"]
 mod candle_list;
+#[path = "../UI/common/dates.rs"]
+mod dates;
 #[path = "../UI/common/time_and_sales_store.rs"]
 mod time_and_sales_store;
 
@@ -213,4 +215,29 @@ fn a_candle_row_copies_the_event() {
     let mut empty = Candle::new("AAPL{=d}");
     empty.set_time(1_700_000_000_000);
     assert!(CandleRow::from_event(&empty).remove);
+}
+
+#[test]
+fn six_months_before_keeps_the_day_or_takes_the_last_one_of_a_shorter_month() {
+    assert_eq!(dates::six_months_before("20261206-120000"), "20260606");
+    assert_eq!(dates::six_months_before("20260315"), "20250915");
+    assert_eq!(dates::six_months_before("20260831"), "20260228");
+    assert_eq!(dates::six_months_before("20240831"), "20240229");
+    assert_eq!(dates::six_months_before("20261231"), "20260630");
+    assert_eq!(dates::six_months_before("20260615"), "20251215");
+    assert_eq!(dates::six_months_before("20260731"), "20260131");
+
+    let ago = dates::six_months_ago();
+    assert_eq!(ago.len(), 8, "{ago}");
+    assert!(ago.bytes().all(|b| b.is_ascii_digit()), "{ago}");
+}
+
+#[test]
+fn an_empty_or_unparsable_from_time_means_from_the_beginning() {
+    assert_eq!(dates::parse_from_time(""), 0);
+    assert_eq!(dates::parse_from_time("  "), 0);
+    assert_eq!(dates::parse_from_time("not a time"), 0);
+    let from_time = dates::parse_from_time("20260101");
+    assert!(from_time > 0);
+    assert_eq!(dates::parse_from_time(" 20260101 "), from_time);
 }
