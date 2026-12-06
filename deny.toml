@@ -1,0 +1,30 @@
+# The licence guard of the dependencies: `cargo deny check licenses`, run by the lint job of CI. Every crate the
+# workspace builds, with all its features on every target, is under one of the permissive licences below; the
+# exceptions are the crates of this workspace and the root certificates the release tooling of xtask uses.
+
+[graph]
+all-features = true
+
+[licenses]
+version = 2
+allow = [
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "dxfeed-graal" },
+    { allow = ["MPL-2.0"], crate = "dxfeed-graal-build" },
+    { allow = ["MPL-2.0"], crate = "dxfeed-graal-samples" },
+    { allow = ["MPL-2.0"], crate = "dxfeed-graal-sys" },
+    { allow = ["MPL-2.0"], crate = "dxfeed-graal-tools" },
+    { allow = ["MPL-2.0"], crate = "xtask" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
