@@ -1441,11 +1441,39 @@ fn last_trade_of_tape(file: &str) -> Option<Vec<String>> {
         .find(|fields| fields.len() > 4)
 }
 
+/// The sequence of a Trade line of a text tape. The column `Sequence` (index 4) holds `<millis>:<sequence>`, and the bare
+/// `<sequence>` when the millisecond of the trade time is 0, so the sequence is the text after the last colon, if any.
+fn sequence_of_trade(fields: &[String]) -> Option<i64> {
+    let column = fields.get(4)?;
+    column.rsplit(':').next()?.parse().ok()
+}
+
+#[test]
+fn the_sequence_of_a_trade_line_is_read_with_and_without_the_millis() {
+    let line = |column: &str| {
+        [
+            "Trade",
+            "AAA",
+            "20261206-113118.002+0300",
+            "20261206-113118+0300",
+            column,
+        ]
+        .map(str::to_owned)
+    };
+    assert_eq!(sequence_of_trade(&line("481:91")), Some(91));
+    assert_eq!(sequence_of_trade(&line("126299")), Some(126_299));
+    assert_eq!(sequence_of_trade(&line("0")), Some(0));
+    assert_eq!(sequence_of_trade(&line("481:")), None);
+    assert_eq!(sequence_of_trade(&line("")), None);
+    assert_eq!(sequence_of_trade(&line("481:91")[..4]), None);
+}
+
 /// The tape: the `-D` properties reach the builder of the stream role (without `dxfeed.wildcard.enable` the tape stays
 /// empty), and the tool waits until the tape has written its buffer before it closes the endpoint, so the last record
 /// in the tape is the last published one. With `--reuse` the publisher is faster than the tape, so the buffer is full
 /// at the stop. The records of one generator carry the sequence 0, 1, 2, ..., so the sequence of the last Trade line
-/// is the published records minus 1.
+/// is the published records minus 1. The column `Sequence` omits the millis when they are 0, which the last record
+/// of a run reaches now and then.
 #[test]
 fn a_tape_of_the_stream_publisher_has_every_published_record() {
     let directory = TempDir::new("tape-stream");
@@ -1472,10 +1500,7 @@ fn a_tape_of_the_stream_publisher_has_every_published_record() {
     let records = summary["records"].as_i64().unwrap();
     assert!(records > 0, "{summary}");
     let last = last_trade_of_tape(&tape).unwrap_or_else(|| panic!("the tape {tape} ends without a Trade line"));
-    let sequence = last[4]
-        .split_once(':')
-        .and_then(|(_, sequence)| sequence.parse::<i64>().ok())
-        .unwrap_or_else(|| panic!("no sequence in the Trade line {last:?}"));
+    let sequence = sequence_of_trade(&last).unwrap_or_else(|| panic!("no sequence in the Trade line {last:?}"));
     assert_eq!(
         sequence,
         records - 1,
