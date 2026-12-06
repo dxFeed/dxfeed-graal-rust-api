@@ -782,7 +782,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dxfeed-graal"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dxfeed-graal-sys",
  "futures-core",
@@ -790,11 +790,11 @@ dependencies = [
 
 [[package]]
 name = "dxfeed-graal-build"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "dxfeed-graal-samples"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dxfeed-graal",
  "dxfeed-graal-build",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "dxfeed-graal-sys"
-version = "1.1.0+sdk.3.20.0"
+version = "1.2.0+sdk.3.20.0"
 dependencies = [
  "sha2 0.11.1",
  "ureq",
@@ -815,7 +815,7 @@ dependencies = [
 
 [[package]]
 name = "dxfeed-graal-tools"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "dxfeed-graal",
  "dxfeed-graal-build",
