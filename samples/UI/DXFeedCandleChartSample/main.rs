@@ -44,6 +44,8 @@ struct CandleChartApp {
     symbol_text: String,
     from_time_text: String,
     symbol: String,
+    /// The from-time the model fetches from, in milliseconds since the Unix epoch.
+    from_time: i64,
     /// Changes with each symbol: the UI thread drops the updates of the models of the previous symbols.
     generation: u64,
     /// A snapshot arrived: the next frame fits the chart to the candles.
@@ -65,6 +67,7 @@ impl CandleChartApp {
             symbol_text: INITIAL_SYMBOL.to_owned(),
             from_time_text: six_months_ago(),
             symbol: String::new(),
+            from_time: 0,
             generation: 0,
             fit: false,
             error: None,
@@ -98,11 +101,12 @@ impl CandleChartApp {
         let symbol = CandleSymbol::value_of(&self.symbol)?;
         let period = symbol.get_period().get_period_interval_millis();
         self.candle_width = if period > 0 { 0.8 * period as f64 / DAY } else { 0.8 };
+        self.from_time = self.parsed_from_time();
         let (sender, context, generation) = (self.sender.clone(), self.context.clone(), self.generation);
         let model = TimeSeriesTxModel::<Candle>::new_builder()
             .with_feed(self.feed)
             .with_symbol(symbol)
-            .with_from_time(self.parsed_from_time())
+            .with_from_time(self.from_time)
             .with_snapshot_processing(true)
             .with_listener(move |_source, candles, is_snapshot| {
                 let rows = candles
@@ -122,11 +126,15 @@ impl CandleChartApp {
         Ok(())
     }
 
-    /// Fetches the candles of the current model from the from-time in the field; builds the model if there is none.
+    /// Fetches the candles of the current model from the from-time in the field, unless it is the one already fetched,
+    /// so that leaving the field unchanged keeps the zoom; builds the model if there is none.
     fn on_from_time_changed(&mut self) {
+        let from_time = self.parsed_from_time();
         match &self.model {
+            Some(_) if from_time == self.from_time => {}
             Some(model) => {
-                if let Err(error) = model.set_from_time(self.parsed_from_time()) {
+                self.from_time = from_time;
+                if let Err(error) = model.set_from_time(from_time) {
                     self.error = Some(error.to_string());
                 }
             }
