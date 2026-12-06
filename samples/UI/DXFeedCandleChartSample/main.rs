@@ -8,11 +8,12 @@
 
 #[path = "../common/candle_list.rs"]
 mod candle_list;
+#[path = "../common/dates.rs"]
+mod dates;
 #[path = "../common/fonts.rs"]
 mod fonts;
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use candle_list::{CandleList, CandleRow};
 use dxfeed_graal::event::{Candle, CandleSymbol};
@@ -65,7 +66,7 @@ impl CandleChartApp {
             receiver,
             context,
             symbol_text: INITIAL_SYMBOL.to_owned(),
-            from_time_text: six_months_ago(),
+            from_time_text: dates::six_months_ago(),
             symbol: String::new(),
             from_time: 0,
             generation: 0,
@@ -101,7 +102,7 @@ impl CandleChartApp {
         let symbol = CandleSymbol::value_of(&self.symbol)?;
         let period = symbol.get_period().get_period_interval_millis();
         self.candle_width = if period > 0 { 0.8 * period as f64 / DAY } else { 0.8 };
-        self.from_time = self.parsed_from_time();
+        self.from_time = dates::parse_from_time(&self.from_time_text);
         let (sender, context, generation) = (self.sender.clone(), self.context.clone(), self.generation);
         let model = TimeSeriesTxModel::<Candle>::new_builder()
             .with_feed(self.feed)
@@ -129,7 +130,7 @@ impl CandleChartApp {
     /// Fetches the candles of the current model from the from-time in the field, unless it is the one already fetched,
     /// so that leaving the field unchanged keeps the zoom; builds the model if there is none.
     fn on_from_time_changed(&mut self) {
-        let from_time = self.parsed_from_time();
+        let from_time = dates::parse_from_time(&self.from_time_text);
         match &self.model {
             Some(_) if from_time == self.from_time => {}
             Some(model) => {
@@ -140,15 +141,6 @@ impl CandleChartApp {
             }
             None => self.on_symbol_changed(),
         }
-    }
-
-    /// The from-time in the field, in milliseconds since the Unix epoch; 0, from the beginning, if it does not parse.
-    fn parsed_from_time(&self) -> i64 {
-        let text = self.from_time_text.trim();
-        if text.is_empty() {
-            return 0;
-        }
-        TimeFormat::DEFAULT.parse(text).unwrap_or(0)
     }
 
     /// Applies what the listener sent since the last frame.
@@ -181,32 +173,6 @@ impl CandleChartApp {
             })
             .collect()
     }
-}
-
-/// The date six months before today, as `yyyyMMdd` in the default time zone; the day is the last one of the month if
-/// that month is shorter.
-fn six_months_ago() -> String {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
-    let Ok(today) = TimeFormat::DEFAULT.format(now) else {
-        return String::new();
-    };
-    let field = |range: std::ops::Range<usize>| today.get(range).and_then(|s| s.parse::<u32>().ok()).unwrap_or(1);
-    let (year, month, day) = (field(0..4), field(4..6), field(6..8));
-    let (year, month) = if month > 6 {
-        (year, month - 6)
-    } else {
-        (year - 1, month + 6)
-    };
-    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
-    let days = match month {
-        2 if leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    format!("{year:04}{month:02}{:02}", day.min(days))
 }
 
 /// The label of a time on the axis, in days since the Unix epoch: the date, with the time when the axis spans less than
