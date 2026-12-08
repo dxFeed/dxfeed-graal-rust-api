@@ -318,10 +318,19 @@ impl EndpointState {
         let e = self.endpoint.as_ptr();
         // SAFETY: the endpoint is live.
         let closed = call(|t| unsafe { sys::dxfg_v4_DXEndpoint_close(t, e) });
+        self.close_failed(&closed, false);
         self.release_publisher_listeners();
         // The SDK does not close the subscriptions of the feed, so the event streams end here.
         crate::terminate::endpoint_closed(self);
         closed
+    }
+
+    /// Marks the endpoint open again if the SDK failed to close it and it was open before (`was_closed` false), so that
+    /// a later `close` or the drop of the last owner tries again.
+    fn close_failed(&self, closed: &Result<()>, was_closed: bool) {
+        if closed.is_err() && !was_closed {
+            self.closed.store(false, Ordering::SeqCst);
+        }
     }
 }
 
@@ -869,12 +878,13 @@ impl DXEndpoint {
         if isolate::in_callback() {
             return Err(Error::InCallback);
         }
-        self.state.closed.store(true, Ordering::SeqCst);
+        let was_closed = self.state.closed.swap(true, Ordering::SeqCst);
         // The event streams over event queues take the events that the queues hold, which the SDK waits for.
         crate::terminate::endpoint_closing(&self.state);
         let e = self.state.endpoint.as_ptr();
         // SAFETY: the endpoint is live.
         let closed = call(|t| unsafe { sys::dxfg_v4_DXEndpoint_closeAndAwaitTermination(t, e) });
+        self.state.close_failed(&closed, was_closed);
         self.state.release_publisher_listeners();
         crate::terminate::endpoint_closed(&self.state);
         closed
@@ -921,5 +931,32 @@ mod tests {
         assert_eq!(default_name(0), "qdrst");
         assert_eq!(default_name(1), "qdrst-1");
         assert_eq!(default_name(12), "qdrst-12");
+    }
+
+    #[test]
+    fn a_failed_close_leaves_the_endpoint_open_for_a_retry() {
+        let endpoint = DXEndpoint::create().unwrap();
+        let state = &endpoint.state;
+        let failed: Result<()> = Err(Error::Graal(1));
+
+        // Closed by this call, and the SDK failed: open again.
+        state.closed.store(true, Ordering::SeqCst);
+        state.close_failed(&failed, false);
+        assert!(!state.is_closed());
+
+        // Closed before this call: stays closed.
+        state.closed.store(true, Ordering::SeqCst);
+        state.close_failed(&failed, true);
+        assert!(state.is_closed());
+
+        // The SDK closed it: stays closed.
+        state.close_failed(&Ok(()), false);
+        assert!(state.is_closed());
+
+        // The retry reaches the SDK.
+        state.closed.store(false, Ordering::SeqCst);
+        endpoint.close().unwrap();
+        assert!(state.is_closed());
+        assert_eq!(endpoint.get_state().unwrap(), State::Closed);
     }
 }
