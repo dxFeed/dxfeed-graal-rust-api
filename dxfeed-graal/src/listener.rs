@@ -446,7 +446,13 @@ fn release_thread(job: Job) {
                     if isolate::exiting() {
                         break;
                     }
-                    job();
+                    // A panic of a job, such as of the drop of a user closure, must not stop the thread: the later
+                    // releases would never run.
+                    crate::error_manager::report_panic(
+                        "JavaObjectHandler",
+                        "a release",
+                        panic::catch_unwind(AssertUnwindSafe(job)),
+                    );
                 }
             })
             .expect("cannot start the dxfeed-graal release thread");
@@ -1013,4 +1019,22 @@ unsafe fn dispatch<C: ?Sized>(
     })));
     // The last reference, after a failed release, drops the closure, whose `Drop` may panic.
     crate::error_manager::drop_panic(panic::catch_unwind(AssertUnwindSafe(move || drop(state))));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn a_panicking_release_does_not_stop_the_release_thread() {
+        release_thread(Box::new(|| panic!("a release panicked on purpose")));
+        let (done, ran) = mpsc::channel();
+        release_thread(Box::new(move || {
+            let _ = done.send(());
+        }));
+        ran.recv_timeout(Duration::from_secs(10))
+            .expect("the release after a panicking one did not run");
+    }
 }
