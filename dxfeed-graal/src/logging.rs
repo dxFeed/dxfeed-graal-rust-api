@@ -128,6 +128,12 @@ thread_local! {
 /// for it, so keep it short. A panic of the handler goes to [`ErrorManager`](crate::ErrorManager), and a message that
 /// the handler itself makes the SDK log is skipped. Like a listener, the handler must not wait for a thread that calls
 /// the SDK, or both may wait forever.
+///
+/// The SDK may log on a thread that is inside a call of this crate, and some calls hold the lock of their object while
+/// the SDK runs: attaching, detaching and closing a subscription or a model, the first `get_instance` of a singleton.
+/// A handler that calls such a method of the same object on that thread waits for itself. So the handler may set the
+/// log levels and report to [`ErrorManager`](crate::ErrorManager), and should hand the records to another thread for
+/// anything else.
 #[doc(alias = "setListener")]
 pub fn set_handler(handler: impl Fn(&LogRecord) + Send + Sync + 'static) -> Result<()> {
     // The old handler is dropped after the lock.

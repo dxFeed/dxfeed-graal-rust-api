@@ -730,6 +730,8 @@ pub(crate) fn owned<E: SubscriptionItem>(item: E::Item<'_>) -> Option<E> {
 pub struct Events<'a, E: SubscriptionItem = Event> {
     elements: &'a [*mut sys::dxfg_event_type_t],
     next: usize,
+    /// The number of the elements from `next` on that are not NULL.
+    left: usize,
     _list: PhantomData<&'a sys::dxfg_event_type_list>,
     _item: PhantomData<fn() -> E>,
 }
@@ -747,9 +749,18 @@ impl<'a> Events<'a> {
             },
             _ => &[],
         };
+        // A NULL element is skipped rather than read.
+        let left = elements.iter().filter(|event| !event.is_null()).count();
+        if left < elements.len() {
+            crate::ErrorManager::report(
+                "EventType",
+                format!("skipped {} NULL event(s) of a list of the SDK", elements.len() - left),
+            );
+        }
         Events {
             elements,
             next: 0,
+            left,
             _list: PhantomData,
             _item: PhantomData,
         }
@@ -760,6 +771,7 @@ impl<'a> Events<'a> {
         Events {
             elements: self.elements,
             next: self.next,
+            left: self.left,
             _list: PhantomData,
             _item: PhantomData,
         }
@@ -772,7 +784,11 @@ impl<'a, E: SubscriptionItem> Iterator for Events<'a, E> {
     fn next(&mut self) -> Option<E::Item<'a>> {
         while let Some(&event) = self.elements.get(self.next) {
             self.next += 1;
-            // SAFETY: the elements of a live list are live events for `'a`.
+            if event.is_null() {
+                continue;
+            }
+            self.left -= 1;
+            // SAFETY: the elements of a live list that are not NULL are live events for `'a`.
             if let Some(item) = unsafe { E::item(event) } {
                 return Some(item);
             }
@@ -781,8 +797,7 @@ impl<'a, E: SubscriptionItem> Iterator for Events<'a, E> {
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let n = self.elements.len() - self.next;
-        (if E::ALL { n } else { 0 }, Some(n))
+        (if E::ALL { self.left } else { 0 }, Some(self.left))
     }
 }
 

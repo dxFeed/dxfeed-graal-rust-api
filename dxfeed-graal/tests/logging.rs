@@ -155,6 +155,35 @@ fn child_handlers_receive_the_log_instead_of_the_console() {
 }
 
 #[test]
+fn a_handler_may_set_the_level_and_report_errors() {
+    run_child("child_a_handler_may_set_the_level_and_report_errors");
+}
+
+#[test]
+#[ignore = "run by a_handler_may_set_the_level_and_report_errors"]
+fn child_a_handler_may_set_the_level_and_report_errors() {
+    if !is_child() {
+        return;
+    }
+    let (forward, records) = channel();
+    logging::set_handler(move |record| {
+        logging::set_log_level(LogLevel::All).unwrap();
+        ErrorManager::report("test", "a report from the logging handler");
+        forward(record);
+    })
+    .unwrap();
+    let address = refused_address();
+    let endpoint = connect(&address);
+    wait_for(&records, &address);
+    endpoint.close().unwrap();
+    assert!(
+        ErrorManager::get_errors()
+            .iter()
+            .any(|error| error.message == "a report from the logging handler")
+    );
+}
+
+#[test]
 fn a_level_set_before_the_handler_applies_to_it() {
     run_child("child_a_level_set_before_the_handler_applies_to_it");
 }

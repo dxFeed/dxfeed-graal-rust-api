@@ -183,7 +183,8 @@ impl<E: SubscriptionItem + TryFrom<Event>> EventQueue<E> {
     /// closed. After the first events the poll only completes the retrieval in progress. `limit` stops the retrieval
     /// after that many events, `0` for no limit; a batch may exceed it. A failure of the SDK drops the events that the
     /// poll took, counted in [`get_dropped_events`](Self::get_dropped_events), and the next poll goes on with the next
-    /// ones; an event that the crate cannot copy fails the poll and drops its batch without counting it.
+    /// ones. An event that the crate cannot copy, of a type it does not map, is skipped and reported to
+    /// [`ErrorManager`](crate::ErrorManager); the other events of the batch are returned.
     ///
     /// Inside a listener or a callback of the crate it returns [`Error::InCallback`].
     pub fn poll(&self, timeout: Option<Duration>, limit: usize) -> Result<PollResult<Vec<E>>> {
@@ -194,7 +195,7 @@ impl<E: SubscriptionItem + TryFrom<Event>> EventQueue<E> {
         let result = poll(|t| unsafe { sys::dxfg_v4_EventQueue_poll(t, q, timeout, limit, &mut list) })?;
         Ok(match result {
             // SAFETY: on events the SDK returned a list that is ours.
-            Polled::Events => events(unsafe { take_event_list(list) }?),
+            Polled::Events => events(unsafe { take_event_list(list) }),
             Polled::NoEvents => PollResult::NoEvents,
             Polled::Closed => PollResult::Closed,
         })
@@ -277,7 +278,7 @@ impl SharedEventQueue {
         let result = poll(|t| unsafe { sys::dxfg_v4_EventQueue_pollTagged(t, q, timeout, limit, &mut list) })?;
         Ok(match result {
             // SAFETY: on events the SDK returned a list that is ours.
-            Polled::Events => events(unsafe { take_tagged_event_list(list) }?),
+            Polled::Events => events(unsafe { take_tagged_event_list(list) }),
             Polled::NoEvents => PollResult::NoEvents,
             Polled::Closed => PollResult::Closed,
         })
