@@ -943,6 +943,23 @@ struct Deferred<C: ?Sized> {
     close: fn(&mut C),
 }
 
+/// The running call of a listener on a thread: sets the id of the thread and resets it when dropped, also when a panic
+/// unwinds, so that a later call on the thread is not taken for a nested one.
+struct Running<'a>(&'a AtomicU64);
+
+impl<'a> Running<'a> {
+    fn start(running: &'a AtomicU64, thread: u64) -> Self {
+        running.store(thread, Ordering::Release);
+        Running(running)
+    }
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.0.store(0, Ordering::Release);
+    }
+}
+
 /// Runs the closure of the listener whose state is `user_data` with `call`, catching panics; `component` and
 /// `what` name the listener in the reports to [`ErrorManager`](crate::ErrorManager), and `nested` tells what to
 /// do with a nested call.
@@ -984,7 +1001,7 @@ unsafe fn dispatch<C: ?Sized>(
             return;
         }
         let mut closure = crate::lock(&state.closure);
-        state.running.store(me, Ordering::Release);
+        let _running = Running::start(&state.running, me);
         crate::error_manager::report_panic(
             component,
             what,
@@ -1015,7 +1032,6 @@ unsafe fn dispatch<C: ?Sized>(
                 );
             }
         }
-        state.running.store(0, Ordering::Release);
     })));
     // The last reference, after a failed release, drops the closure, whose `Drop` may panic.
     crate::error_manager::drop_panic(panic::catch_unwind(AssertUnwindSafe(move || drop(state))));
@@ -1036,5 +1052,20 @@ mod tests {
         }));
         ran.recv_timeout(Duration::from_secs(10))
             .expect("the release after a panicking one did not run");
+    }
+
+    #[test]
+    fn a_panic_during_a_running_call_does_not_mute_the_listener() {
+        let running = AtomicU64::new(0);
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            let _running = Running::start(&running, thread_id());
+            panic!("a panic between the start and the end of a call");
+        }));
+        assert!(result.is_err());
+        assert_eq!(
+            running.load(Ordering::Acquire),
+            0,
+            "the next call would be taken for a nested one"
+        );
     }
 }

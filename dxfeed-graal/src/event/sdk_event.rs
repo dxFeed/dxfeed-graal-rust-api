@@ -97,17 +97,7 @@ pub(crate) fn take_events<E: EventKind + TryFrom<Event>>(
     let guard = SdkEventList(list, len);
     // SAFETY: the list is live while the guard lives, and the views are copied before it is dropped.
     let events = unsafe { super::Events::new(guard.0.as_ptr()) };
-    events
-        .map(|event| {
-            event.to_owned().and_then(|e| E::try_from(e).ok()).ok_or_else(|| {
-                Error::Java(JavaException::from_message(&format!(
-                    "the SDK returned an event that is not a {:?}",
-                    E::TYPE
-                )))
-            })
-        })
-        .collect::<Result<Vec<E>>>()
-        .map(Some)
+    Ok(Some(copy_events(events)))
 }
 
 /// Whether the SDK finds the events of `event_type` only by candle symbols.
@@ -115,21 +105,41 @@ pub(crate) fn needs_candle_symbol(event_type: EventType) -> bool {
     matches!(event_type, EventType::Candle | EventType::DailyCandle)
 }
 
-/// An error for an event that the SDK returned but the crate cannot copy as the expected type.
-fn unexpected_event() -> Error {
-    Error::Java(JavaException::from_message(
-        "the SDK returned an event of an unexpected type",
-    ))
+/// Copies `events` as `E`. The events that the crate cannot copy as `E`, of a type it does not map or of another type,
+/// are skipped and reported to [`ErrorManager`](crate::ErrorManager), so that they do not cost the others.
+fn copy_events<'a, E: TryFrom<Event>>(events: impl Iterator<Item = super::EventRef<'a>>) -> Vec<E> {
+    let mut copies = Vec::with_capacity(events.size_hint().0);
+    let mut skipped = 0;
+    for event in events {
+        match event.to_owned().and_then(|e| E::try_from(e).ok()) {
+            Some(copy) => copies.push(copy),
+            None => skipped += 1,
+        }
+    }
+    report_skipped::<E>(skipped);
+    copies
 }
 
-/// Copies the events of a list that the SDK gave to the caller, and releases the list; NULL is no events.
+/// Reports `skipped` events of a list that the crate could not copy as `E`, if any.
+fn report_skipped<E>(skipped: usize) {
+    if skipped > 0 {
+        let name = std::any::type_name::<E>().rsplit("::").next().unwrap_or("event");
+        crate::ErrorManager::report(
+            "EventType",
+            format!("skipped {skipped} event(s) of the SDK that cannot be copied as {name}"),
+        );
+    }
+}
+
+/// Copies the events of a list that the SDK gave to the caller, and releases the list; NULL is no events. The events
+/// that the crate cannot copy are skipped and reported (see [`copy_events`]).
 ///
 /// # Safety
 ///
 /// `list` must be NULL or a live SDK event list that the caller owns and nothing else releases.
-pub(crate) unsafe fn take_event_list<E: TryFrom<Event>>(list: *mut sys::dxfg_event_type_list) -> Result<Vec<E>> {
+pub(crate) unsafe fn take_event_list<E: TryFrom<Event>>(list: *mut sys::dxfg_event_type_list) -> Vec<E> {
     let Some(list) = NonNull::new(list) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     // SAFETY: the caller guarantees that the list is live.
     let len = usize::try_from(unsafe { list.as_ref() }.size).unwrap_or(0);
@@ -137,14 +147,7 @@ pub(crate) unsafe fn take_event_list<E: TryFrom<Event>>(list: *mut sys::dxfg_eve
     let guard = SdkEventList(list, len);
     // SAFETY: the list is live while the guard lives, and the views are copied before it is dropped.
     let events = unsafe { super::Events::new(guard.0.as_ptr()) };
-    events
-        .map(|event| {
-            event
-                .to_owned()
-                .and_then(|e| E::try_from(e).ok())
-                .ok_or_else(unexpected_event)
-        })
-        .collect()
+    copy_events(events)
 }
 
 /// Copies the events of a list that the SDK gave to the caller as the items of `E`, as an event stream copies the
@@ -195,14 +198,14 @@ impl Drop for SdkTaggedEventList {
 }
 
 /// Copies the events of a list with tags that the SDK gave to the caller, each with its tag, and releases the list;
-/// NULL is no events.
+/// NULL is no events. The events that the crate cannot copy are skipped and reported (see [`copy_events`]).
 ///
 /// # Safety
 ///
 /// `list` must be NULL or a live SDK list with tags that the caller owns and nothing else releases.
-pub(crate) unsafe fn take_tagged_event_list(list: *mut sys::dxfg_v4_tagged_event_list) -> Result<Vec<(i64, Event)>> {
+pub(crate) unsafe fn take_tagged_event_list(list: *mut sys::dxfg_v4_tagged_event_list) -> Vec<(i64, Event)> {
     let Some(list) = NonNull::new(list) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     // SAFETY: the caller guarantees that the list is live.
     let raw = unsafe { list.as_ref() };
@@ -210,7 +213,7 @@ pub(crate) unsafe fn take_tagged_event_list(list: *mut sys::dxfg_v4_tagged_event
     LIVE.fetch_add(len, Ordering::SeqCst);
     let guard = SdkTaggedEventList(list, len);
     if len == 0 || raw.elements.is_null() || raw.tags.is_null() {
-        return Ok(Vec::new());
+        return Vec::new();
     }
     // SAFETY: a live list holds `size` events and `size` tags, live while the guard lives.
     let (elements, tags) = unsafe {
@@ -219,16 +222,21 @@ pub(crate) unsafe fn take_tagged_event_list(list: *mut sys::dxfg_v4_tagged_event
             std::slice::from_raw_parts(raw.tags, len),
         )
     };
-    let events = elements
-        .iter()
-        .zip(tags)
-        .map(|(&event, &tag)| {
-            // SAFETY: the events of a live list are live, and the view is copied before the guard is dropped.
-            let event = unsafe { <Event as Sealed>::item(event) }.and_then(|e| e.to_owned());
-            event.map(|e| (tag, e)).ok_or_else(unexpected_event)
-        })
-        .collect();
+    let mut events = Vec::with_capacity(len);
+    let mut skipped = 0;
+    for (&event, &tag) in elements.iter().zip(tags) {
+        if event.is_null() {
+            skipped += 1;
+            continue;
+        }
+        // SAFETY: the events of a live list are live, and the view is copied before the guard is dropped.
+        match unsafe { <Event as Sealed>::item(event) }.and_then(|e| e.to_owned()) {
+            Some(event) => events.push((tag, event)),
+            None => skipped += 1,
+        }
+    }
     drop(guard);
+    report_skipped::<Event>(skipped);
     events
 }
 
@@ -260,6 +268,10 @@ pub(crate) unsafe fn take_owned_tagged_list(list: *mut sys::dxfg_v4_tagged_event
     let mut events = Vec::with_capacity(len);
     let mut skipped = 0;
     for (&event, &tag) in elements.iter().zip(tags) {
+        if event.is_null() {
+            skipped += 1;
+            continue;
+        }
         // SAFETY: the events of a live list are live, and the view is copied before the guard is dropped.
         match unsafe { <Event as Sealed>::item(event) }.and_then(|e| e.to_owned()) {
             Some(event) => events.push((tag, event)),
@@ -268,4 +280,64 @@ pub(crate) unsafe fn take_owned_tagged_list(list: *mut sys::dxfg_v4_tagged_event
     }
     drop(guard);
     (events, skipped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::{Quote, StringArena, Table};
+
+    /// Reads a list of three events from Rust memory: NULL, one of a class that the crate does not map and a quote.
+    fn with_list(f: impl FnOnce(*const sys::dxfg_event_type_list)) {
+        let mut strings = StringArena::default();
+        let mut quote = Quote::new("AAPL").to_sys(&mut strings).unwrap();
+        let mut unknown = sys::dxfg_event_type_t { clazz: 9_999 };
+        let mut elements = [
+            ptr::null_mut(),
+            &raw mut unknown,
+            (&raw mut quote).cast::<sys::dxfg_event_type_t>(),
+        ];
+        let list = sys::dxfg_event_type_list {
+            size: 3,
+            elements: elements.as_mut_ptr(),
+        };
+        f(&list);
+    }
+
+    fn reported(text: &str) -> bool {
+        crate::ErrorManager::get_errors()
+            .iter()
+            .any(|error| error.message.contains(text))
+    }
+
+    #[test]
+    fn a_null_event_of_a_list_is_skipped_and_counted_out() {
+        with_list(|list| {
+            // SAFETY: the list and its events live for the closure.
+            let events = unsafe { crate::event::Events::new(list) };
+            assert_eq!(events.len(), 2);
+            assert_eq!(events.count(), 2);
+            // SAFETY: as above.
+            let quotes = unsafe { crate::event::Events::new(list) }.typed::<Quote>();
+            assert_eq!(quotes.size_hint(), (0, Some(2)));
+            assert_eq!(quotes.count(), 1);
+        });
+        assert!(reported("skipped 1 NULL event(s) of a list of the SDK"));
+    }
+
+    #[test]
+    fn an_event_that_cannot_be_copied_costs_only_itself() {
+        with_list(|list| {
+            // SAFETY: the list and its events live for the closure.
+            let events: Vec<Event> = copy_events(unsafe { crate::event::Events::new(list) });
+            assert!(
+                matches!(&events[..], [Event::Quote(quote)] if quote.symbol == "AAPL"),
+                "{events:?}"
+            );
+            // SAFETY: as above.
+            let quotes: Vec<Quote> = copy_events(unsafe { crate::event::Events::new(list) });
+            assert!(matches!(&quotes[..], [quote] if quote.symbol == "AAPL"), "{quotes:?}");
+        });
+        assert!(reported("skipped 1 event(s) of the SDK that cannot be copied as Event"));
+    }
 }

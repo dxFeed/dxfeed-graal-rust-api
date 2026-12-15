@@ -128,6 +128,47 @@ fn feed_and_publisher_keep_the_endpoint_open() {
 }
 
 #[test]
+fn processing_a_manual_executor_inside_its_listener_loses_no_events() {
+    let executor = ManualExecutor::new().unwrap();
+    let endpoint = DXEndpoint::new_builder()
+        .with_role(Role::LocalHub)
+        .with_name("nested-processing-hub")
+        .with_executor(&executor)
+        .build()
+        .unwrap();
+    let publisher = endpoint.get_publisher();
+    let subscription = endpoint.get_feed().create_subscription::<Quote>().unwrap();
+    let (sender, symbols) = mpsc::channel();
+    let nested = Arc::new(Mutex::new(Vec::new()));
+    let (inner, results) = (executor.clone(), nested.clone());
+    subscription
+        .add_event_listener(move |events| {
+            for quote in events {
+                let symbol = quote.to_owned().symbol;
+                let _ = sender.send(symbol.clone());
+                if symbol == "AAPL" {
+                    publisher.publish_events(&[quote_with_bid("MSFT", 1.0).into()]).unwrap();
+                    // The SDK serializes the calls of a subscription: MSFT comes in a second call after this one.
+                    results.lock().unwrap().push(inner.process_all_pending());
+                }
+            }
+        })
+        .unwrap();
+    subscription.add_symbols(["AAPL", "MSFT"]).unwrap();
+    endpoint
+        .get_publisher()
+        .publish_events(&[quote("AAPL").into()])
+        .unwrap();
+    executor.process_all_pending().unwrap();
+    assert_eq!(symbols.try_iter().collect::<Vec<_>>(), ["AAPL", "MSFT"]);
+    assert!(
+        matches!(nested.lock().unwrap()[..], [Ok(())]),
+        "{:?}",
+        nested.lock().unwrap()
+    );
+}
+
+#[test]
 fn thread_pools_deliver_events() {
     let pools = [
         Executor::new_fixed_thread_pool(2, "fixed-pool").unwrap(),
