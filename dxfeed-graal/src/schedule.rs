@@ -26,7 +26,7 @@ use std::sync::Arc;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, Result, c_string};
-use crate::handle::{Handle, SdkHandle};
+use crate::handle::{Handle, SdkHandle, sdk_list};
 use crate::ipf::profile::take_string;
 use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::{self, CallbackScope, call};
@@ -451,13 +451,10 @@ impl Schedule {
         // SAFETY: the SDK filled the list, which is released once after the copy.
         let venues = unsafe {
             let list = &*list;
-            match list.size {
-                size if size <= 0 => Vec::new(),
-                size => std::slice::from_raw_parts(list.elements, size as usize)
-                    .iter()
-                    .map(|&venue| isolate::string(venue).into_owned())
-                    .collect(),
-            }
+            sdk_list(list.elements, list.size)
+                .iter()
+                .map(|&venue| isolate::string(venue).into_owned())
+                .collect()
         };
         // SAFETY: as above; nothing uses it afterwards.
         crate::error_manager::report_release(
@@ -706,14 +703,11 @@ impl Day {
         // SAFETY: the SDK filled the list; each session is ours, the list itself is released once below.
         let sessions = unsafe {
             let list = &*list;
-            match list.size {
-                size if size <= 0 => Vec::new(),
-                size => std::slice::from_raw_parts(list.elements, size as usize)
-                    .iter()
-                    .filter_map(|&session| Handle::from_raw(session))
-                    .map(|handle| Session { handle })
-                    .collect(),
-            }
+            sdk_list(list.elements, list.size)
+                .iter()
+                .filter_map(|&session| Handle::from_raw(session))
+                .map(|handle| Session { handle })
+                .collect()
         };
         // SAFETY: as above; the sessions are kept.
         crate::error_manager::report_release(

@@ -199,3 +199,19 @@ pub(crate) fn list_size(count: usize, what: &str) -> Result<i32> {
 pub(crate) fn c_string(s: &str, what: &str) -> Result<CString> {
     CString::new(s).map_err(|_| Error::InvalidArgument(format!("{what} contains a NUL byte")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, list_size};
+
+    #[test]
+    fn a_list_too_large_for_the_sdk_is_an_invalid_argument() {
+        assert_eq!(list_size(0, "symbols").unwrap(), 0);
+        assert_eq!(list_size(i32::MAX as usize, "symbols").unwrap(), i32::MAX);
+        let error = list_size(i32::MAX as usize + 1, "symbols").unwrap_err();
+        assert!(
+            matches!(&error, Error::InvalidArgument(what) if what == "too many symbols: 2147483648"),
+            "{error:?}"
+        );
+    }
+}

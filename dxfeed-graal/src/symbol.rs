@@ -7,8 +7,9 @@ use std::fmt::{self, Display, Formatter};
 use dxfeed_graal_sys as sys;
 
 use crate::TimeFormat;
-use crate::error::{Result, c_string};
+use crate::error::{Result, c_string, list_size};
 use crate::event::{CandleSymbol, IndexedEventSource};
+use crate::handle::sdk_list;
 use crate::isolate;
 
 /// A symbol that a subscription adds or removes, or that a feed request takes.
@@ -294,10 +295,7 @@ impl Symbol {
             let Some(list) = list.as_ref() else {
                 return Vec::new();
             };
-            if list.elements.is_null() || list.size <= 0 {
-                return Vec::new();
-            }
-            std::slice::from_raw_parts(list.elements, list.size as usize)
+            sdk_list(list.elements, list.size)
                 .iter()
                 .filter_map(|&symbol| {
                     let known = Symbol::from_sys(symbol);
@@ -350,7 +348,7 @@ impl SymbolArena {
             .map(|symbol| self.symbol(&symbol.into(), candle))
             .collect::<Result<Vec<_>>>()?;
         let list = sys::dxfg_symbol_list {
-            size: pointers.len() as i32,
+            size: list_size(pointers.len(), "symbols")?,
             elements: pointers.as_mut_ptr(),
         };
         let list = self.keep(list);
@@ -399,19 +397,19 @@ impl SymbolArena {
         })
     }
 
-    /// The SDK list of `sources`, valid while the arena lives.
+    /// The SDK list of `sources`, valid while the arena lives; [`Error::InvalidArgument`] if there are too many.
     pub(crate) fn source_list(
         &mut self,
         sources: impl IntoIterator<Item = IndexedEventSource>,
-    ) -> *mut sys::dxfg_indexed_event_source_list {
+    ) -> Result<*mut sys::dxfg_indexed_event_source_list> {
         let mut pointers: Vec<_> = sources.into_iter().map(|source| self.source(source)).collect();
         let list = sys::dxfg_indexed_event_source_list {
-            size: pointers.len() as i32,
+            size: list_size(pointers.len(), "sources")?,
             elements: pointers.as_mut_ptr(),
         };
         let list = self.keep(list);
         self.keep(pointers);
-        list
+        Ok(list)
     }
 
     /// The SDK struct of `source`.

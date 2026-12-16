@@ -11,7 +11,7 @@ use dxfeed_graal_sys as sys;
 
 use super::out;
 use crate::error::{Error, JavaException, Result, c_string};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, Thread, call, out_string};
 
 /// The underlyings of an option besides its main one, with the shares per contract (SPC) of each
@@ -146,15 +146,10 @@ impl AdditionalUnderlyings {
         // SAFETY: the SDK wrote a list of `size` entries with NUL-terminated keys, NULL `elements` only when empty; it
         // is released once below.
         let map = unsafe {
-            let size = usize::try_from((*list).size).unwrap_or(0);
-            if size == 0 || (*list).elements.is_null() {
-                BTreeMap::new()
-            } else {
-                std::slice::from_raw_parts((*list).elements, size)
-                    .iter()
-                    .map(|entry| (isolate::string(entry.key).into_owned(), entry.value))
-                    .collect()
-            }
+            sdk_list((*list).elements, (*list).size)
+                .iter()
+                .map(|entry| (isolate::string(entry.key).into_owned(), entry.value))
+                .collect()
         };
         // SAFETY: the list came from the SDK to us and nothing uses it afterwards.
         let released = call(|t| unsafe { sys::dxfg_v4_string_to_double_map_entry_list_release(t, list) });

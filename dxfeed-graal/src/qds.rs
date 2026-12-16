@@ -16,7 +16,7 @@ use std::ffi::{CString, c_char};
 
 use dxfeed_graal_sys as sys;
 
-use crate::error::{Result, c_string};
+use crate::error::{Result, c_string, list_size};
 use crate::isolate::{self, call};
 
 /// The QDS tools of the SDK (Java `Tools`).
@@ -66,7 +66,7 @@ impl Tools {
             .collect::<Result<Vec<CString>>>()?;
         let mut pointers: Vec<*const c_char> = args.iter().map(|arg| arg.as_ptr()).collect();
         let mut list = sys::dxfg_v4_string_list {
-            size: pointers.len() as i32,
+            size: list_size(pointers.len(), "tool arguments")?,
             elements: pointers.as_mut_ptr(),
         };
         // SAFETY: the list and its strings live until the call returns.

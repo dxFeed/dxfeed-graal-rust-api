@@ -8,7 +8,7 @@ use std::sync::Arc;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, call};
 
 /// The kind of a [`MessageConnector`]; see [`MessageConnector::get_kind`].
@@ -345,13 +345,10 @@ impl MessageConnector {
         // SAFETY: the caller guarantees a live list; its elements stay live until it is released below.
         let connectors = unsafe {
             let list = &*list;
-            match usize::try_from(list.size) {
-                Ok(size) if size > 0 && !list.elements.is_null() => std::slice::from_raw_parts(list.elements, size)
-                    .iter()
-                    .map(|&element| Self::clone_raw(element))
-                    .collect(),
-                _ => Ok(Vec::new()),
-            }
+            sdk_list(list.elements, list.size)
+                .iter()
+                .map(|&element| Self::clone_raw(element))
+                .collect()
         };
         // SAFETY: the list came from the SDK and is released once, after its elements are cloned.
         crate::error_manager::report_release(

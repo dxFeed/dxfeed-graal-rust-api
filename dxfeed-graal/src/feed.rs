@@ -12,7 +12,7 @@ use crate::event::sdk_event::{needs_candle_symbol, take_event, take_events};
 use crate::event::{
     Event, EventKind, EventType, IndexedEvent, IndexedEventSource, LastingEvent, SysEvents, TimeSeriesEvent,
 };
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, call};
 use crate::promise::Promise;
 use crate::subscription::{ClassList, DXFeedSubscription, DXFeedTimeSeriesSubscription};
@@ -528,12 +528,8 @@ impl PromiseList {
         let Some(list) = (unsafe { self.0.as_ref() }) else {
             return Ok(Vec::new());
         };
-        let len = usize::try_from(list.list.size).unwrap_or(0);
-        if len == 0 || list.list.elements.is_null() {
-            return Ok(Vec::new());
-        }
         // SAFETY: the array holds `size` live handles.
-        let elements = unsafe { std::slice::from_raw_parts(list.list.elements, len) };
+        let elements = unsafe { sdk_list(list.list.elements, list.list.size) };
         elements
             .iter()
             .map(|&element| {

@@ -7,7 +7,7 @@ use dxfeed_graal_sys as sys;
 
 use crate::AuthToken;
 use crate::error::{Error, JavaException, Result, c_string};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::ipf::profile::take_string;
 use crate::ipf::profile_handle::take_handles;
 use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
@@ -276,11 +276,8 @@ fn read_handles(
 unsafe fn profiles(list: *const sys::dxfg_v4_instrument_profile_data_list) -> Result<Vec<InstrumentProfile>> {
     // SAFETY: the caller guarantees the list is live.
     let list = unsafe { &*list };
-    if list.size == 0 {
-        return Ok(Vec::new());
-    }
     // SAFETY: the list has `size` elements, each a live structure.
-    unsafe { std::slice::from_raw_parts(list.elements, list.size as usize) }
+    unsafe { sdk_list(list.elements, list.size) }
         .iter()
         .map(|&data| unsafe { InstrumentProfile::from_sys(data) })
         .collect()
