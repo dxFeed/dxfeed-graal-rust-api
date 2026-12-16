@@ -39,9 +39,11 @@ impl Server {
         Server { endpoint }
     }
 
+    /// Publishes a quote with a new price, so that a client subscribed already gets it too.
     fn publish(&self) {
+        static PRICE: AtomicUsize = AtomicUsize::new(100);
         let mut quote = Quote::new(SYMBOL);
-        quote.bid_price = 100.0;
+        quote.bid_price = PRICE.fetch_add(1, Ordering::Relaxed) as f64;
         self.endpoint.get_publisher().publish_events(&[quote.into()]).unwrap();
     }
 }
@@ -345,6 +347,28 @@ fn a_dropped_handler_fails_its_pending_request_and_drops_its_closure() {
     let error = other.connect(&address).unwrap_err().to_string();
     assert!(error.contains("rust-"), "{error}");
     other.close().unwrap();
+}
+
+#[test]
+fn a_connection_of_a_dropped_handler_works_until_it_connects_again() {
+    let port = free_port();
+    let calls = Calls::new();
+    let handler = handler(&calls, Some(&token(PASSWORD)), drop);
+    let server = Server::start(port);
+    let client = Client::new();
+    client.connect(&handler, port).unwrap();
+    assert!(data_flows(&server, &client, TIMEOUT));
+
+    drop(handler);
+    // The authorized connection goes on.
+    assert!(data_flows(&server, &client, TIMEOUT));
+
+    // A new server on the same port: the connection reconnects to it without a token, and the login request of the
+    // server fails without a handler.
+    drop(server);
+    let server = Server::start(port);
+    assert!(!data_flows(&server, &client, Duration::from_secs(3)));
+    assert_eq!(calls.count(), 0);
 }
 
 #[test]
