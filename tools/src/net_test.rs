@@ -152,7 +152,15 @@ pub fn main(args: &[String]) -> ExitCode {
     // summary; a second signal ends the process.
     let stop = Arc::new(Stop::default());
     let signalled = Arc::new(AtomicBool::new(false));
-    let signal_watcher = SignalWatcher::install(Arc::clone(&stop), Arc::clone(&signalled));
+    let signal_watcher = match SignalWatcher::install(Arc::clone(&stop), Arc::clone(&signalled)) {
+        Ok(watcher) => Some(watcher),
+        Err(error) => {
+            eprintln!(
+                "NetTest: warning: the signals are not watched ({error}): Ctrl+C ends the process without the summary"
+            );
+            None
+        }
+    };
     // From here on every end writes the summary: a failure before the run is the status `error` with nothing else.
     let before_run = now_epoch_nanos();
     let failed_before_run = |message: String| {
@@ -198,7 +206,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Err(error) => return failed_before_run(error),
     };
     // A signal before the endpoints start: the summary of the empty run, without the endpoints.
-    if signal_watcher.received() {
+    if signal_watcher.as_ref().is_some_and(SignalWatcher::received) {
         drop(server);
         let result = RunResult {
             status: Status::StoppedBySignal,
