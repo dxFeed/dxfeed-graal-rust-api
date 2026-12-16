@@ -37,11 +37,11 @@ use crate::listener::LoginListener;
 /// A connection that is already authorized does not switch to a new token until it connects again: call
 /// [`DXEndpoint::reconnect`](crate::DXEndpoint::reconnect) after [`set_token`](Self::set_token) to switch at once.
 ///
-/// Dropping the handler frees its name and fails its pending requests; afterwards the closure is not running and is
-/// not called anymore, and it is dropped. Dropped from a callback of the SDK, the handler is released in the background
-/// shortly after the drop returns. The connections bound to a dropped handler still send its current token
-/// when they connect again, and every later login request of a server fails: clear the token with
-/// `set_token(None)` first to stop that.
+/// Dropping the handler clears its token, frees its name and fails its pending requests; afterwards the closure is not
+/// running and is not called anymore, and it is dropped. Dropped from a callback of the SDK, the handler is released in
+/// the background shortly after the drop returns. A connection bound to a dropped handler keeps working until it
+/// connects again, and then fails to log in: keep the handler while the endpoints that use it are open, or connect
+/// them to another address first.
 ///
 /// With the cargo feature `experimental`: the SDK may change login handlers in a minor release.
 ///
@@ -136,9 +136,20 @@ impl LoginHandler {
 
 impl Drop for LoginHandler {
     fn drop(&mut self) {
-        if let Some(listener) = self.listener.take() {
-            listener.release();
+        let Some(listener) = self.listener.take() else {
+            return;
+        };
+        if !isolate::exiting() {
+            // The connections bound to a released handler would still log in with its token when they connect again;
+            // without a token their login fails, so the drop ends the effect of the handler.
+            let handler = listener.as_ptr();
+            // SAFETY: the handler is live; NULL clears the token.
+            let cleared = call(|t| unsafe { sys::dxfg_v4_LoginHandler_setToken(t, handler, std::ptr::null_mut()) });
+            if let Err(error) = cleared {
+                crate::ErrorManager::report_error("LoginHandler", &error);
+            }
         }
+        listener.release();
     }
 }
 
