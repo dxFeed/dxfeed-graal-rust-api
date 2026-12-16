@@ -8,6 +8,20 @@ use dxfeed_graal_sys as sys;
 use crate::error::{Error, JavaException, Result};
 use crate::isolate::{self, Thread, call};
 
+/// The elements of an SDK list of `size` elements at `elements`; empty for a size of zero or less or a NULL array.
+///
+/// # Safety
+///
+/// When `size > 0` and `elements` is not NULL, `elements` must point to `size` initialized values that stay live and
+/// unchanged for `'a`.
+pub(crate) unsafe fn sdk_list<'a, T>(elements: *const T, size: i32) -> &'a [T] {
+    match usize::try_from(size) {
+        // SAFETY: the caller guarantees `size` live values at `elements`.
+        Ok(len) if len > 0 && !elements.is_null() => unsafe { std::slice::from_raw_parts(elements, len) },
+        _ => &[],
+    }
+}
+
 /// An SDK handle structure whose first field is the `handler` of its Java object, or that `handler` itself.
 ///
 /// # Safety
@@ -223,5 +237,24 @@ impl<T: SdkHandle> Drop for Handle<T> {
     fn drop(&mut self) {
         // Errors are cleared by `call`; a failed release leaks the Java object.
         crate::error_manager::report_release("JavaObjectHandler", self.release_now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sdk_list;
+
+    #[test]
+    fn an_sdk_list_of_no_elements_is_empty() {
+        let values = [1, 2, 3];
+        // SAFETY: the array holds three values; a size of zero or less reads none.
+        unsafe {
+            assert_eq!(sdk_list(values.as_ptr(), 3), &[1, 2, 3]);
+            assert_eq!(sdk_list(values.as_ptr(), 2), &[1, 2]);
+            assert!(sdk_list(values.as_ptr(), 0).is_empty());
+            assert!(sdk_list(values.as_ptr(), -1).is_empty());
+            assert!(sdk_list(values.as_ptr(), i32::MIN).is_empty());
+            assert!(sdk_list(std::ptr::null::<i32>(), 3).is_empty());
+        }
     }
 }

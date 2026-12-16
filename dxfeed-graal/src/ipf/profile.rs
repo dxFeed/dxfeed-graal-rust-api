@@ -11,7 +11,7 @@ use std::str::FromStr;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result, c_string, list_size};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, call};
 
 /// The reference data of an instrument: its symbol, type, codes, trading terms and so on (`InstrumentProfile`).
@@ -859,7 +859,7 @@ fn new_custom_fields(
     }
     let mut pointers: Vec<*const c_char> = strings.iter().map(|s| s.as_ptr()).collect();
     let list = sys::dxfg_v4_string_list {
-        size: pointers.len() as i32,
+        size: list_size(pointers.len(), "custom field strings")?,
         elements: pointers.as_mut_ptr(),
     };
     // SAFETY: the list and its strings live until the call returns; the out-pointer is valid for writes.
@@ -888,11 +888,8 @@ unsafe fn custom_fields(
     let mut read = || -> Result<()> {
         // SAFETY: the SDK filled the list, which lives until it is released below.
         let list = unsafe { &*names };
-        let elements = match list.size {
-            0 => &[][..],
-            // SAFETY: the list has `size` elements.
-            size => unsafe { std::slice::from_raw_parts(list.elements, size as usize) },
-        };
+        // SAFETY: the list has `size` elements.
+        let elements = unsafe { sdk_list(list.elements, list.size) };
         for &name in elements {
             let mut value = ptr::null_mut();
             // SAFETY: the handle and the name are live; the out-pointer is valid for writes.

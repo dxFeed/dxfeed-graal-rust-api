@@ -10,7 +10,7 @@ use dxfeed_graal_sys as sys;
 
 use super::out;
 use crate::error::{Error, JavaException, Result, c_string};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{Thread, call, out_string};
 
 /// How [`PriceIncrements::round_price_with_mode`] rounds a price, as Java's `java.math.RoundingMode`.
@@ -204,14 +204,7 @@ impl PriceIncrements {
             return Err(Error::Java(JavaException::null_result()));
         }
         // SAFETY: the SDK wrote a list of `size` values, NULL `elements` only when empty; it is released once below.
-        let values = unsafe {
-            let size = usize::try_from((*list).size).unwrap_or(0);
-            if size == 0 || (*list).elements.is_null() {
-                Vec::new()
-            } else {
-                std::slice::from_raw_parts((*list).elements, size).to_vec()
-            }
-        };
+        let values = unsafe { sdk_list((*list).elements, (*list).size).to_vec() };
         // SAFETY: the list came from the SDK to us and nothing uses it afterwards.
         let released = call(|t| unsafe { sys::dxfg_v4_double_list_release(t, list) });
         crate::error_manager::report_release("PriceIncrements", released);

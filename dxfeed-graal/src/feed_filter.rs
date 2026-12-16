@@ -30,7 +30,7 @@ use std::slice;
 use dxfeed_graal_sys as sys;
 
 use crate::endpoint::DXEndpoint;
-use crate::error::Result;
+use crate::error::{Result, list_size};
 use crate::event::sdk_event::needs_candle_symbol;
 use crate::event::{Event, EventType, SysEvents};
 use crate::handle::Handle;
@@ -111,11 +111,13 @@ impl DXFeedFilterBuilder {
         // SAFETY: the endpoint is live; the out-pointer is valid for writes.
         let builder = Handle::create(|t, out| unsafe { sys::dxfg_v4_DXFeedFilter_newBuilder(t, e, out) })?;
         let b = builder.as_ptr();
-        let list = |strings: &[*const std::ffi::c_char]| sys::dxfg_v4_string_list {
-            size: strings.len() as i32,
-            elements: strings.as_ptr().cast_mut(),
+        let list = |strings: &[*const std::ffi::c_char]| -> Result<sys::dxfg_v4_string_list> {
+            Ok(sys::dxfg_v4_string_list {
+                size: list_size(strings.len(), "filter categories")?,
+                elements: strings.as_ptr().cast_mut(),
+            })
         };
-        let (names, expressions) = (list(&names), list(&expressions));
+        let (names, expressions) = (list(&names)?, list(&expressions)?);
         // SAFETY: the builder is live, and the lists and their strings live in this frame; the SDK only reads them.
         call(|t| unsafe { sys::dxfg_v4_DXFeedFilter_Builder_withCategories(t, b, &names, &expressions) })?;
         // SAFETY: the builder is live; the out-pointer is valid for writes.

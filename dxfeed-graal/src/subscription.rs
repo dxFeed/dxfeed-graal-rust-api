@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use dxfeed_graal_sys as sys;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, list_size};
 use crate::event::{Event, EventKind, EventType, Events, SubscriptionItem};
 use crate::executor::Executor;
 use crate::feed::DXFeed;
@@ -512,6 +512,7 @@ impl ClassList {
                 "a subscription needs at least one event type".into(),
             ));
         }
+        list_size(types.len(), "event types")?;
         let mut classes: Vec<sys::dxfg_event_clazz_t> = types.iter().map(|t| t.to_sys()).collect();
         let pointers: Vec<*mut sys::dxfg_event_clazz_t> = classes.iter_mut().map(|c| c as *mut _).collect();
         Ok(ClassList {
@@ -527,7 +528,7 @@ impl ClassList {
     /// The SDK list, valid while `self` lives and is not used again.
     pub(crate) fn as_sys(&mut self) -> *mut sys::dxfg_v4_event_clazz_list {
         self.list = sys::dxfg_v4_event_clazz_list {
-            size: self.pointers.len() as i32,
+            size: i32::try_from(self.pointers.len()).expect("checked by new"),
             elements: self.pointers.as_mut_ptr(),
         };
         &mut self.list

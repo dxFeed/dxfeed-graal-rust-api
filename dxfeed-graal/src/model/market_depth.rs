@@ -31,7 +31,10 @@ type DepthClosure<O> = dyn FnMut(&Arc<[O]>, &Arc<[O]>) + Send;
 /// first, the individual orders in the order of their time.
 ///
 /// Dropping the model closes it; dropping it from another thread waits for a running call of the listener, so do not
-/// hold a lock its closure takes while dropping it. It keeps the endpoint of its feed open.
+/// hold a lock its closure takes while dropping it. It keeps the endpoint of its feed open. The model keeps its
+/// listener until it is dropped, so a listener that owns the model, directly or through a shared handle, keeps it
+/// alive and open: call [`close`](Self::close) to stop it, or let the listener hold a
+/// [`Weak`](std::sync::Weak) reference.
 ///
 /// ```no_run
 /// use std::time::Duration;

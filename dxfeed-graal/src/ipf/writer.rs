@@ -7,6 +7,7 @@ use std::sync::Arc;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result, c_string};
+use crate::handle::sdk_list;
 use crate::ipf::profile::SysProfileList;
 use crate::ipf::profile_handle::HandleList;
 use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
@@ -142,11 +143,7 @@ unsafe fn take_bytes(bytes: *mut sys::dxfg_v4_byte_list) -> Result<Vec<u8>> {
     // SAFETY: the SDK filled the list, which has `size` bytes, or none and maybe a NULL array.
     let copy = unsafe {
         let list = &*bytes;
-        if list.elements.is_null() || list.size <= 0 {
-            Vec::new()
-        } else {
-            std::slice::from_raw_parts(list.elements.cast::<u8>(), list.size as usize).to_vec()
-        }
+        sdk_list(list.elements.cast::<u8>(), list.size).to_vec()
     };
     // SAFETY: the list is ours to release once; nothing uses it afterwards.
     crate::error_manager::report_release(

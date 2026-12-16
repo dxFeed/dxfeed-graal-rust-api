@@ -8,7 +8,7 @@ use dxfeed_graal_sys as sys;
 
 use crate::error::Result;
 use crate::event::EventType;
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::call;
 use crate::listener::{ChangeListener, ChangeListeners};
 use crate::publisher::DXPublisher;
@@ -241,10 +241,7 @@ pub(crate) unsafe fn event_types(list: *const sys::dxfg_v4_event_clazz_list) -> 
         let Some(list) = list.as_ref() else {
             return Vec::new();
         };
-        if list.elements.is_null() || list.size <= 0 {
-            return Vec::new();
-        }
-        std::slice::from_raw_parts(list.elements, list.size as usize)
+        sdk_list(list.elements, list.size)
             .iter()
             .filter_map(|&class| class.as_ref())
             .filter_map(|&class| EventType::ALL.iter().copied().find(|t| t.to_sys() == class))

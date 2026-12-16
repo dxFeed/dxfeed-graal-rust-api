@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result};
+use crate::handle::sdk_list;
 
 /// The isolate thread of the calling thread, valid only on that thread.
 pub(crate) type Thread = *mut sys::graal_isolatethread_t;
@@ -442,13 +443,10 @@ pub(crate) fn out_string_list(
     // SAFETY: the SDK wrote a list of `size` NUL-terminated strings or NULLs, released right after copying.
     let strings = unsafe {
         let list = &*list;
-        match usize::try_from(list.size) {
-            Ok(size) if size > 0 && !list.elements.is_null() => std::slice::from_raw_parts(list.elements, size)
-                .iter()
-                .map(|&s| string(s).into_owned())
-                .collect(),
-            _ => Vec::new(),
-        }
+        sdk_list(list.elements, list.size)
+            .iter()
+            .map(|&s| string(s).into_owned())
+            .collect()
     };
     // SAFETY: the list came from the SDK to the caller and is released once.
     crate::error_manager::report_release(what, call(|t| unsafe { sys::dxfg_v4_string_list_release(t, list) }));

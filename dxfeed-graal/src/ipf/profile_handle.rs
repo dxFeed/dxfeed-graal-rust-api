@@ -7,7 +7,7 @@ use std::ptr;
 use dxfeed_graal_sys as sys;
 
 use crate::error::{Error, JavaException, Result, c_string, list_size};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::ipf::InstrumentProfile;
 use crate::isolate::{self, Thread, call};
 
@@ -420,13 +420,10 @@ pub(crate) unsafe fn take_handles(
     // SAFETY: the caller guarantees that the list is live; it has `size` handles, or none and maybe a NULL array.
     let handles: Vec<_> = unsafe {
         let l = &*list;
-        match usize::try_from(l.size) {
-            Ok(size) if size > 0 && !l.elements.is_null() => std::slice::from_raw_parts(l.elements, size)
-                .iter()
-                .map(|&raw| Handle::from_raw(raw).map(InstrumentProfileHandle::from_handle))
-                .collect(),
-            _ => Vec::new(),
-        }
+        sdk_list(l.elements, l.size)
+            .iter()
+            .map(|&raw| Handle::from_raw(raw).map(InstrumentProfileHandle::from_handle))
+            .collect()
     };
     // SAFETY: the handles are taken above, so only the list is released, once.
     crate::error_manager::report_release(

@@ -11,7 +11,7 @@ use dxfeed_graal_sys as sys;
 use super::out;
 use crate::error::{Error, JavaException, Result, c_string};
 use crate::error_manager::report_release;
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{Thread, call, out_string};
 
 /// A code of the Classification of Financial Instruments, ISO 10962 (`CFI`): six letters, such as `OCASPS` for an
@@ -368,14 +368,7 @@ unsafe fn values(list: *mut sys::dxfg_v4_cfi_value_list) -> Result<Vec<CfiValue>
         return Err(Error::Java(JavaException::null_result()));
     }
     // SAFETY: the list is live; it has `size` handles, NULL `elements` only when empty.
-    let handles = unsafe {
-        let size = usize::try_from((*list).size).unwrap_or(0);
-        if size == 0 || (*list).elements.is_null() {
-            &[][..]
-        } else {
-            std::slice::from_raw_parts((*list).elements, size)
-        }
-    };
+    let handles = unsafe { sdk_list((*list).elements, (*list).size) };
     // The release of the list releases its handles: each value keeps a clone of its handle.
     let values = handles
         .iter()

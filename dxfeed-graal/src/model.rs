@@ -41,7 +41,7 @@ use crate::event::EventRef;
 use crate::event::{EventKind, Events, IndexedEvent, IndexedEventSource, TimeSeriesEvent};
 use crate::executor::Executor;
 use crate::feed::DXFeed;
-use crate::handle::{Handle, SdkHandle};
+use crate::handle::{Handle, SdkHandle, sdk_list};
 use crate::isolate::{self, call};
 #[cfg(feature = "experimental")]
 use crate::listener::{EventPeek, PeekClosure};
@@ -539,8 +539,7 @@ impl<E: IndexedEvent + EventKind> IndexedTxModel<E> {
         call(|t| unsafe { sys::dxfg_v4_IndexedTxModel_getSources(t, m, &mut list) })?;
         // SAFETY: the SDK wrote NULL or a list of `size` live sources, which is ours to release.
         let sources = unsafe { list.as_ref() }
-            .filter(|list| list.size > 0 && !list.elements.is_null())
-            .map(|list| unsafe { std::slice::from_raw_parts(list.elements, list.size as usize) })
+            .map(|list| unsafe { sdk_list(list.elements, list.size) })
             .unwrap_or_default()
             .iter()
             // SAFETY: the elements of a live list are NULL or live sources with live names.
@@ -560,7 +559,7 @@ impl<E: IndexedEvent + EventKind> IndexedTxModel<E> {
     #[doc(alias = "setSources")]
     pub fn set_sources(&self, sources: impl IntoIterator<Item = IndexedEventSource>) -> Result<()> {
         let mut arena = SymbolArena::new();
-        let list = arena.source_list(sources);
+        let list = arena.source_list(sources)?;
         let m = self.core.handle.as_ptr();
         // SAFETY: the model is live and the list lives in the arena during the call.
         call(|t| unsafe { sys::dxfg_v4_IndexedTxModel_setSources(t, m, list) })
@@ -604,7 +603,7 @@ impl<E: IndexedEvent + EventKind> IndexedTxModelBuilder<E> {
             .build::<Indexed>(E::TYPE.to_sys(), |builder| match &sources {
                 Some(sources) => {
                     let mut arena = SymbolArena::new();
-                    let list = arena.source_list(sources.iter().copied());
+                    let list = arena.source_list(sources.iter().copied())?;
                     with(builder, sys::dxfg_v4_IndexedTxModel_Builder_withSources, list)
                 }
                 None => Ok(builder),

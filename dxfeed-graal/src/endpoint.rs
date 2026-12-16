@@ -357,6 +357,15 @@ impl Drop for EndpointState {
     }
 }
 
+/// Tells the registered entries that the endpoint is closed when it is dropped, after they were told it is closing.
+struct Closing<'a>(&'a EndpointState);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        crate::terminate::endpoint_closed(self.0);
+    }
+}
+
 /// A connection to a data source or a local hub (`DXEndpoint`).
 ///
 /// An endpoint, its [`DXFeed`], its [`DXPublisher`] and the subscriptions of the feed share it: cloning any of them is
@@ -879,14 +888,16 @@ impl DXEndpoint {
             return Err(Error::InCallback);
         }
         let was_closed = self.state.closed.swap(true, Ordering::SeqCst);
-        // The event streams over event queues take the events that the queues hold, which the SDK waits for.
+        // The event streams over event queues take the events that the queues hold, which the SDK waits for, until the
+        // guard tells them the endpoint is closed, also if what follows panics: a stream told only of the closing would
+        // keep polling in short intervals.
         crate::terminate::endpoint_closing(&self.state);
+        let _closing = Closing(&self.state);
         let e = self.state.endpoint.as_ptr();
         // SAFETY: the endpoint is live.
         let closed = call(|t| unsafe { sys::dxfg_v4_DXEndpoint_closeAndAwaitTermination(t, e) });
         self.state.close_failed(&closed, was_closed);
         self.state.release_publisher_listeners();
-        crate::terminate::endpoint_closed(&self.state);
         closed
     }
 

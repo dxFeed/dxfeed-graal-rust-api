@@ -32,7 +32,7 @@ use dxfeed_graal_sys as sys;
 use crate::error::{Result, c_string, list_size};
 use crate::event::sdk_event::take_events;
 use crate::event::{CandleSymbol, Event, IndexedEventSource, Order, Quote, SysEvents};
-use crate::handle::Handle;
+use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, call};
 use crate::symbol::{Symbol, SymbolArena};
 
@@ -336,11 +336,9 @@ impl PriceLevelChecker {
 /// The elements must be live while the slice is used.
 unsafe fn elements<'a, T>(list: Option<(*mut T, i32)>) -> &'a [T] {
     match list {
-        Some((elements, size)) if size > 0 && !elements.is_null() => {
-            // SAFETY: the caller guarantees the elements are live.
-            unsafe { std::slice::from_raw_parts(elements, size as usize) }
-        }
-        _ => &[],
+        // SAFETY: the caller guarantees the elements are live.
+        Some((elements, size)) => unsafe { sdk_list(elements, size) },
+        None => &[],
     }
 }
 

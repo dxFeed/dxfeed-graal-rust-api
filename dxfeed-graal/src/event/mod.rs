@@ -159,7 +159,8 @@ use traits::AsDyn;
 pub use traits::{BaseEvent, IndexedEvent, LastingEvent, MarketEvent, OrderEvent, TimeSeriesEvent};
 pub use underlying::{Underlying, UnderlyingRef};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, list_size};
+use crate::handle::sdk_list;
 
 /// What the table of an event type generates for the code of this module.
 trait Table {
@@ -744,10 +745,8 @@ impl<'a> Events<'a> {
         // SAFETY: the caller guarantees `list` is NULL or live for `'a`.
         let elements = match unsafe { list.as_ref() } {
             // SAFETY: a live list holds `size` element pointers.
-            Some(list) if list.size > 0 && !list.elements.is_null() => unsafe {
-                std::slice::from_raw_parts(list.elements, list.size as usize)
-            },
-            _ => &[],
+            Some(list) => unsafe { sdk_list(list.elements, list.size) },
+            None => &[],
         };
         // A NULL element is skipped rather than read.
         let left = elements.iter().filter(|event| !event.is_null()).count();
@@ -943,6 +942,7 @@ impl SysEvents {
     /// Builds the SDK events in place of the previous ones.
     fn fill(&mut self, events: &[Event]) -> Result<()> {
         self.reset();
+        list_size(events.len(), "events")?;
         self.events.reserve(events.len());
         for event in events {
             self.events.push(SysEvent::new(event, &mut self.strings)?);
@@ -970,7 +970,7 @@ impl SysEvents {
     pub(crate) fn list(&mut self) -> sys::dxfg_event_type_list {
         debug_assert_eq!(self.events.len(), self.pointers.len());
         sys::dxfg_event_type_list {
-            size: self.pointers.len() as i32,
+            size: i32::try_from(self.pointers.len()).expect("checked by fill"),
             elements: self.pointers.as_mut_ptr(),
         }
     }
