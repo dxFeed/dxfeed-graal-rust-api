@@ -235,8 +235,8 @@ impl fmt::Display for ConnectionErrorCategory {
 pub struct ConnectionError {
     /// The time of the error, in milliseconds since the epoch (UTC).
     pub time: i64,
-    /// The address the connector was configured with, the user and the password masked: the whole list of a
-    /// multi-host address, not the host that failed.
+    /// The address the connector was configured with, the logins, passwords and tokens masked
+    /// ([`redact`](crate::redact)): the whole list of a multi-host address, not the host that failed.
     pub address: String,
     /// The category of the error.
     pub category: ConnectionErrorCategory,
@@ -245,8 +245,8 @@ pub struct ConnectionError {
     /// The class name of the Java exception, such as `java.net.ConnectException`; `None` when there is none, as for
     /// [`HeartbeatTimeout`](ConnectionErrorCategory::HeartbeatTimeout).
     pub exception_class_name: Option<String>,
-    /// The message of the exception, or of QD's log record when there is no exception, the user and the password
-    /// masked, at most 256 characters; `None` when there is none.
+    /// The message of the exception, or of QD's log record when there is no exception, the logins, passwords and
+    /// tokens masked, at most 256 characters; `None` when there is none.
     pub message: Option<String>,
     /// The number of errors of the connector up to this one.
     pub count: i64,
@@ -269,11 +269,11 @@ impl ConnectionError {
             let optional = |s: *const std::ffi::c_char| (!s.is_null()).then(|| isolate::string(s).into_owned());
             ConnectionError {
                 time: e.time,
-                address: isolate::string(e.address).into_owned(),
+                address: crate::redact::redact(&isolate::string(e.address)),
                 category: ConnectionErrorCategory::from_sys(e.category),
                 dropped: e.dropped != 0,
                 exception_class_name: optional(e.exception_class_name),
-                message: optional(e.message),
+                message: optional(e.message).map(|message| crate::redact::redact(&message)),
                 count: e.count,
             }
         };
@@ -399,14 +399,15 @@ impl MessageConnector {
     }
 
     /// The address the connector was configured with, such as `127.0.0.1:7300`, or `*:7400` for a server socket
-    /// connector of the address `:7400`; the user and the password are masked as in QD's log.
+    /// connector of the address `:7400`; the logins, passwords and tokens are masked ([`redact`](crate::redact)).
     #[doc(alias = "getAddress")]
     pub fn get_address(&self) -> Result<String> {
         let c = self.as_ptr();
         // SAFETY: the connector is live and the out-pointer is valid for writes.
-        isolate::out_string("MessageConnector", |t, address| unsafe {
+        let address = isolate::out_string("MessageConnector", |t, address| unsafe {
             sys::dxfg_v4_MessageConnector_getAddress(t, c, address)
-        })
+        })?;
+        Ok(crate::redact::redact(&address))
     }
 
     /// The `host:port` addresses a client socket connector is connected to now, one per connection (a striped

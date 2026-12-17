@@ -15,8 +15,10 @@ use crate::isolate::{Thread, out_optional_string, out_string};
 ///
 /// The SDK makes the tokens, so they follow the rules of Java: the value of a [`BASIC_SCHEME`](Self::BASIC_SCHEME)
 /// token is the Base64 of `user:password`, and a [`BEARER_SCHEME`](Self::BEARER_SCHEME) token carries an access
-/// token. Two tokens are equal when their [`get_http_authorization`](Self::get_http_authorization) strings are, and
-/// [`Display`] writes that string, as Java's `toString` does. [`Debug`](fmt::Debug) shows the scheme only.
+/// token. Two tokens are equal when their [`get_http_authorization`](Self::get_http_authorization) strings are.
+/// [`Display`] writes the scheme and a mask, such as `Basic ****`, so that a token in a log line or an error text does
+/// not show its credential; unlike Java's `toString`, and as the .NET API does. [`Debug`](fmt::Debug) shows the scheme
+/// only. The getters give the value.
 ///
 /// ```
 /// # fn main() -> dxfeed_graal::Result<()> {
@@ -230,9 +232,10 @@ impl Hash for AuthToken {
 }
 
 impl Display for AuthToken {
-    /// Writes [`get_http_authorization`](Self::get_http_authorization), as Java's `toString` does.
+    /// Writes the scheme and a mask, such as `Basic ****`: unlike Java's `toString`, never the value. Use
+    /// [`get_http_authorization`](Self::get_http_authorization) for the value of the HTTP `Authorization` header.
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.http_authorization)
+        write!(f, "{} ****", self.scheme)
     }
 }
 

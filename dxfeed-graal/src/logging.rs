@@ -76,6 +76,9 @@ impl LogLevel {
 
 /// A message of the log, as the SDK gives it to the handler of [`set_handler`]
 /// (the arguments of `InterceptableLoggingListener.onLog`).
+///
+/// The texts have the logins, passwords and tokens masked ([`redact`](crate::redact)), the exception included. The
+/// log that the SDK writes itself, to the console or to `log.file`, is not masked by this crate.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct LogRecord {
@@ -223,9 +226,9 @@ unsafe extern "C" fn log_trampoline(
                 thread_name: isolate::string(thread_name).into_owned(),
                 thread_id,
                 logger_name: (!logger_name.is_null()).then(|| isolate::string(logger_name).into_owned()),
-                message: isolate::string(message).into_owned(),
+                message: crate::redact::redact(&isolate::string(message)),
                 exception: (!exception.is_null()).then(|| isolate::copy_exception(exception, 0)),
-                formatted_message: isolate::string(formatted_message).into_owned(),
+                formatted_message: crate::redact::redact(&isolate::string(formatted_message)),
             }
         };
         IN_HANDLER.set(true);

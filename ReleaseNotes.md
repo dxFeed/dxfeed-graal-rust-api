@@ -1,3 +1,28 @@
+## v1.3.0
+
+* **\[MDAPI-771]\[RUST]** An endpoint that the SDK fails to close stays open, so that `close` and the drop try
+  again. A panic in a job of the thread that releases listeners in the background, such as in the drop of a closure,
+  is reported to `ErrorManager` and no longer stops the thread.
+* **\[MDAPI-772]\[RUST]** Event delivery: an event that cannot be copied and a NULL element of an event list are
+  skipped and reported to `ErrorManager` instead of failing the whole list, and a listener that panicked is no longer
+  left muted on its thread. The docs of `logging::set_handler` name the calls of the crate that a handler must not
+  make.
+* **\[MDAPI-773]\[RUST]** Lists: every list from the SDK is read with a guard against a negative size and a NULL
+  array, and a list for the SDK (symbols, event types, profiles and others) longer than `i32::MAX` is
+  `Error::InvalidArgument` instead of a truncated size. The event streams stop their polls also when the close of
+  the endpoint panics. The docs of `MarketDepthModel` say that a listener owning the model keeps it alive.
+* **\[MDAPI-774]\[RUST]** Dropping a `LoginHandler` (cargo feature `experimental`) clears its token first: a
+  connection that it served works until it connects again and then fails to log in, instead of logging in with the
+  last token.
+* **\[MDAPI-775]\[RUST]** `Tools NetTest`: when its signal watcher cannot start, it warns and leaves Ctrl+C the
+  default action, instead of taking the first Ctrl+C without stopping the run.
+* **\[MDAPI-776]\[RUST]** Logins, passwords and tokens are masked in the texts that the crate takes from the SDK:
+  the message and the stack trace of `JavaException` (and so the text of `Error`), the errors of `ErrorManager` and
+  its default handler, the records of a `logging` handler, the connector addresses and the connection errors. The new
+  module `redact` masks other texts the same way; the Tools use it. `AuthToken` displays its scheme only, as
+  `Basic ****`, unlike Java's `toString` and as the .NET API does; its getters give the value. `LoginHandlerSample`
+  takes its token from the environment variable `AUTH_TOKEN`. See Secrets in Texts in the README.
+
 ## v1.2.0
 
 * **\[MDAPI-698]\[RUST]** The Oracle and Oracle G1 variants of the SDK: the environment variable

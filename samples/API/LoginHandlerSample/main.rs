@@ -1,14 +1,15 @@
 //! Demonstrates how a login handler gives a connection an auth token whenever the server asks for one, and how the
 //! application renews the token without a restart and without a new address.
 //!
-//! Usage: `cargo run --features experimental --bin LoginHandlerSample -- [local | <address> <token>] [<symbol>]
+//! Usage: `cargo run --features experimental --bin LoginHandlerSample -- [local | <address> [<token>]] [<symbol>]
 //! [<seconds>]`
 //!
 //! Without arguments (or with `local`) the sample starts a publisher on a free loopback port that requires a login, so
-//! it runs without a network. The token is the value of an HTTP `Authorization` header, such as `"Bearer <token>"`;
-//! the sample never prints it. A token on the command line is visible to the other processes of the machine and may stay
-//! in the shell history: an application gets it from a token service or a protected file. Login handlers need the cargo
-//! feature `experimental`.
+//! it runs without a network. The token is the value of an HTTP `Authorization` header, such as `"Bearer <token>"`,
+//! taken from the environment variable `AUTH_TOKEN` or, without it, from `<token>`; the sample never prints it, and it
+//! prints the address with its logins and passwords masked. A token on the command line is visible to the other
+//! processes of the machine and may stay in the shell history: an application gets it from a token service or a
+//! protected file. Login handlers need the cargo feature `experimental`.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};
@@ -19,19 +20,27 @@ use std::thread;
 use std::time::Duration;
 
 use dxfeed_graal::event::Quote;
+use dxfeed_graal::redact::redact;
 use dxfeed_graal::{AuthToken, DXEndpoint, LoginHandler, LoginRequest, Role};
 
 /// How often the sample renews the token, in seconds.
 const RENEWAL_SECONDS: u64 = 3;
 
+/// The environment variable of the token. Not `DXFEED_`: the SDK sets those as system properties.
+const TOKEN_VARIABLE: &str = "AUTH_TOKEN";
+
 fn main() -> dxfeed_graal::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let local = args.first().is_none_or(|first| first == "local");
-    if !local && args.len() < 2 {
-        println!("Usage: LoginHandlerSample [local | <address> <token>] [<symbol>] [<seconds>]");
+    // A token in the environment stays out of the command line, where the other processes see it.
+    let env_token = std::env::var(TOKEN_VARIABLE).ok().filter(|token| !token.is_empty());
+    let token_arguments = usize::from(!local && env_token.is_none());
+    if !local && args.len() < 1 + token_arguments {
+        println!("Usage: LoginHandlerSample [local | <address> [<token>]] [<symbol>] [<seconds>]");
+        println!("The token comes from the environment variable {TOKEN_VARIABLE}, or from <token> without it.");
         return Ok(());
     }
-    let next = if local { 1 } else { 2 };
+    let next = if local { 1 } else { 1 + token_arguments };
     let symbol = args.get(next).map_or("AAPL", String::as_str).to_owned();
     let seconds = match args.get(next + 1) {
         Some(seconds) => seconds.parse().expect("the number of seconds"),
@@ -42,7 +51,7 @@ fn main() -> dxfeed_graal::Result<()> {
     let service = Arc::new(TokenService::new(match &server {
         Some(server) => server.issuer(),
         None => {
-            let token = args[1].clone();
+            let token = env_token.unwrap_or_else(|| args[1].clone());
             Box::new(move || AuthToken::value_of(&token))
         }
     }));
@@ -80,8 +89,12 @@ fn main() -> dxfeed_graal::Result<()> {
             address
         }
         None => {
-            // An address from the command line may carry a user and a password, so the sample prints only its own.
-            println!("Connecting through the handler {}", handler.name());
+            // An address from the command line may carry a user and a password: the sample prints it masked.
+            println!(
+                "Connecting to {} through the handler {}",
+                redact(&args[0]),
+                handler.name()
+            );
             handler.address(&args[0])
         }
     };

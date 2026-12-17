@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use dxfeed_graal::system::{self, build_info};
 use dxfeed_graal::{DXEndpoint, MessageConnector};
 
-use crate::redact::{redact, redact_arguments};
+use dxfeed_graal::redact::{redact, redact_arguments};
 
 use super::Status;
 use super::cli::{IMPLEMENTATION, Mode, Options, SPEC_VERSION, role_name};

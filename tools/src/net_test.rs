@@ -30,7 +30,7 @@ use dxfeed_graal::{DXEndpoint, DXPublisher, Error, MessageConnectorKind, Message
 
 use crate::console;
 use crate::help::Info;
-use crate::redact::redact;
+use dxfeed_graal::redact::redact;
 
 use self::cli::{Mode, OPTION_LINES, Options, SYNOPSIS};
 use self::consumer::{WATCHDOG_VARIABLE, WatchdogTimeouts, run_consumer};

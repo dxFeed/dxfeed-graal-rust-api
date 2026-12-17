@@ -212,9 +212,10 @@ fn info(
         thread_id: thread::current().id(),
         component: component.to_owned(),
         location: format!("{file}:{}", location.line()),
-        message,
+        // The handler, the default one included, and the journal never see a login, a password or a token.
+        message: crate::redact::redact(&message),
         java_class_name,
-        java_stack_trace,
+        java_stack_trace: java_stack_trace.map(|trace| crate::redact::redact(&trace)),
     }
 }
 

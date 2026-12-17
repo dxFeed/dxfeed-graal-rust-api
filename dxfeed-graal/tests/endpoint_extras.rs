@@ -123,7 +123,7 @@ fn basic_tokens_match_java() {
     assert_eq!(token.get_scheme(), AuthToken::BASIC_SCHEME);
     assert_eq!(token.get_value(), "dTpw");
     assert_eq!(token.get_http_authorization(), "Basic dTpw");
-    assert_eq!(token.to_string(), "Basic dTpw");
+    assert_eq!(token.to_string(), "Basic ****", "unlike Java, the value is masked");
     assert_eq!((token.get_user(), token.get_password()), (Some("u"), Some("p")));
     assert_eq!(AuthToken::create_basic_token_from("u:p").unwrap(), token);
     assert_eq!(AuthToken::value_of("Basic dTpw").unwrap(), token);
