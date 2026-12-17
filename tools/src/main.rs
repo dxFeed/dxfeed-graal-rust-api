@@ -15,7 +15,6 @@ mod metrics;
 mod net_test;
 mod perf_test;
 mod qds;
-mod redact;
 mod stats;
 mod tape;
 
@@ -171,7 +170,7 @@ fn main() -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             // The error of the SDK may carry the address with its login, password or token.
-            eprintln!("{}", redact::redact(&error.to_string()));
+            eprintln!("{}", dxfeed_graal::redact::redact(&error.to_string()));
             ExitCode::FAILURE
         }
     }

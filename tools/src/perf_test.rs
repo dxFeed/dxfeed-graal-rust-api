@@ -331,7 +331,7 @@ pub fn run(args: &Parsed) -> Result<(), Box<dyn Error>> {
             std::thread::sleep(Duration::from_secs(unsubscribe_after));
             let closed = subscription.remove_symbols(symbols).and_then(|()| subscription.close());
             if let Err(error) = closed {
-                eprintln!("{}", crate::redact::redact(&error.to_string()));
+                eprintln!("{}", dxfeed_graal::redact::redact(&error.to_string()));
             }
         });
     }

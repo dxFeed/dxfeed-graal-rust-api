@@ -86,6 +86,37 @@ fn child_the_log_goes_to_the_console_without_a_handler() {
 }
 
 #[test]
+fn log_records_hide_the_secrets() {
+    let (stdout, stderr) = run_child("child_log_records_hide_the_secrets");
+    // The records go to the handler, not to the console, where the SDK would write the token.
+    assert!(!format!("{stdout}{stderr}").contains("rusttoken"), "{stdout}\n{stderr}");
+}
+
+#[test]
+#[ignore = "run by log_records_hide_the_secrets"]
+fn child_log_records_hide_the_secrets() {
+    if !is_child() {
+        return;
+    }
+    let (handler, receiver) = channel();
+    logging::set_handler(handler).unwrap();
+    // `All` passes the Java levels `FINER` and `CONFIG`, at which `connect` logs the whole address.
+    logging::set_log_level(LogLevel::All).unwrap();
+    let address = refused_address();
+    let endpoint = connect(&format!("{address}[login=entitle:rusttoken,password=rustsecret]"));
+    let mut records = wait_for(&receiver, &address);
+    thread::sleep(Duration::from_secs(1));
+    endpoint.close().unwrap();
+    records.extend(receiver.try_iter());
+    // QD logs the token of the `entitle` scheme when the connector starts.
+    assert!(mention(&records, "with token: ***"), "{records:#?}");
+    for record in &records {
+        let text = format!("{} {} {:?}", record.message, record.formatted_message, record.exception);
+        assert!(!text.contains("rusttoken") && !text.contains("rustsecret"), "{text}");
+    }
+}
+
+#[test]
 fn handlers_receive_the_log_instead_of_the_console() {
     let (stdout, stderr) = run_child("child_handlers_receive_the_log_instead_of_the_console");
     assert!(

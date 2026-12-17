@@ -33,6 +33,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
   * [How to connect to dxLink](#how-to-connect-to-dxlink)
   * [Message Connectors](#message-connectors)
   * [Login Handlers](#login-handlers)
+  * [Secrets in Texts](#secrets-in-texts)
   * [System Properties](#system-properties)
   * [Threads and Listeners](#threads-and-listeners)
   * [Async](#async)
@@ -475,11 +476,31 @@ fn main() -> dxfeed_graal::Result<()> {
 A failed request leaves its connection without data until the server closes it (after its authentication timeout,
 5 minutes by default) or the application sets a token and calls `reconnect`. A dxLink server asks for a login on every
 connection and cannot tell whether it rejected the token, so the closure answers with the current token only when that
-token is known to be valid. Dropping the handler frees its name, fails its pending requests and drops the closure (in
-the background when it is dropped from a callback of the SDK).
+token is known to be valid. Dropping the handler clears its token, frees its name, fails its pending requests and drops
+the closure (in the background when it is dropped from a callback of the SDK): a connection that used it fails to log
+in when it connects again.
 
 The [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs) shows the whole cycle offline, against a local
-publisher that requires a login and rotates its password.
+publisher that requires a login and rotates its password. It takes a token from the environment variable `AUTH_TOKEN`:
+a token on the command line is visible to the other processes and stays in the shell history.
+
+### Secrets in Texts
+
+The crate masks the logins, passwords and tokens in the texts it takes from the SDK: the message and the stack trace of
+a `JavaException` (and so the text of an `Error`), the errors that `ErrorManager` reports and its default handler
+prints, the records that a [logging](https://docs.rs/dxfeed-graal/latest/dxfeed_graal/logging/) handler gets, the
+connector addresses and the connection errors. `AuthToken` displays its scheme only, as `Basic ****`, unlike Java's
+`toString`; its getters give the value. `redact::redact` masks a text of the application the same way:
+
+```rust
+use dxfeed_graal::redact::redact;
+
+assert_eq!(redact("me:pass@host:7300[login=entitle:abc]"), "***@host:7300[login=***]");
+```
+
+The log that the SDK writes itself, to the console or to `log.file` when no logging handler is set, is not masked by
+the crate: QD masks the user and the password of an address there, but it logs the token of the `entitle` scheme as it
+is. A logging handler (`logging::set_handler`) gets that line masked.
 
 ### Tape Writer
 

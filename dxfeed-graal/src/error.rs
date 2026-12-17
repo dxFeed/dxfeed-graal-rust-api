@@ -62,7 +62,8 @@ impl std::error::Error for Error {
     }
 }
 
-/// A copy of a Java exception thrown by the SDK.
+/// A copy of a Java exception thrown by the SDK. Its message and stack trace have the logins, passwords and tokens
+/// masked ([`redact`](crate::redact)), as do the texts of its causes.
 #[derive(Debug, Clone)]
 pub struct JavaException {
     class_name: String,
@@ -72,11 +73,13 @@ pub struct JavaException {
 }
 
 impl JavaException {
+    /// The message and the stack trace are masked with [`redact`](crate::redact::redact): the SDK may put an address
+    /// or a property with a password or a token into them.
     pub(crate) fn new(class_name: String, message: String, stack_trace: String, cause: Option<Box<Self>>) -> Self {
         JavaException {
             class_name,
-            message,
-            stack_trace,
+            message: crate::redact::redact(&message),
+            stack_trace: crate::redact::redact(&stack_trace),
             cause,
         }
     }

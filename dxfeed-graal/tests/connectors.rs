@@ -111,12 +111,16 @@ fn an_address_with_two_hosts_gives_two_connectors() {
 #[test]
 fn the_address_hides_the_credentials() {
     let feed = DXEndpoint::create().unwrap();
-    feed.connect(&format!("127.0.0.1:{}[user=rustuser,password=rustsecret]", free_port()))
-        .unwrap();
+    feed.connect(&format!(
+        "127.0.0.1:{}[user=rustuser,password=rustsecret,login=entitle:rusttoken]",
+        free_port()
+    ))
+    .unwrap();
     let address = only_connector(&feed).get_address().unwrap();
     assert!(address.starts_with("127.0.0.1:"), "{address}");
-    assert!(!address.contains("rustsecret"), "{address}");
-    assert!(!address.contains("rustuser"), "{address}");
+    for secret in ["rustsecret", "rustuser", "rusttoken"] {
+        assert!(!address.contains(secret), "{address}");
+    }
 }
 
 #[test]
@@ -660,13 +664,17 @@ mod experimental {
     #[test]
     fn an_error_hides_the_credentials() {
         let feed = DXEndpoint::create().unwrap();
-        feed.connect(&format!("127.0.0.1:{}[user=rustuser,password=rustsecret]", free_port()))
-            .unwrap();
+        feed.connect(&format!(
+            "127.0.0.1:{}[user=rustuser,password=rustsecret,login=entitle:rusttoken]",
+            free_port()
+        ))
+        .unwrap();
         let error = wait_for_error(&only_connector(&feed), 1);
         assert!(error.address.starts_with("127.0.0.1:"), "{error:?}");
         let text = format!("{} {:?}", error.address, error.message);
-        assert!(!text.contains("rustsecret"), "{text}");
-        assert!(!text.contains("rustuser"), "{text}");
+        for secret in ["rustsecret", "rustuser", "rusttoken"] {
+            assert!(!text.contains(secret), "{text}");
+        }
     }
 
     #[test]

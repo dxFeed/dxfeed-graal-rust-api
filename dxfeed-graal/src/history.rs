@@ -22,7 +22,6 @@
 //! # Ok::<(), dxfeed_graal::Error>(())
 //! ```
 
-use std::borrow::Cow;
 use std::ffi::CString;
 use std::fmt;
 use std::sync::Mutex;
@@ -241,23 +240,10 @@ impl fmt::Debug for HistoryEndpointBuilder {
     /// The settings without the password, the token and the user information of the address.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HistoryEndpointBuilder")
-            .field("address", &self.address.as_deref().map(without_user_info))
+            .field("address", &self.address.as_deref().map(crate::redact::redact))
             .field("user_name", &self.user_name)
             .field("compression", &self.compression)
             .field("format", &self.format)
             .finish_non_exhaustive()
-    }
-}
-
-/// The address without the user information of a URL, such as the password of `https://user:password@host/path`.
-fn without_user_info(address: &str) -> Cow<'_, str> {
-    let Some(scheme_end) = address.find("://").map(|i| i + 3) else {
-        return Cow::Borrowed(address);
-    };
-    let rest = &address[scheme_end..];
-    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
-    match authority.rfind('@') {
-        Some(at) => Cow::Owned(format!("{}***@{}", &address[..scheme_end], &rest[at + 1..])),
-        None => Cow::Borrowed(address),
     }
 }

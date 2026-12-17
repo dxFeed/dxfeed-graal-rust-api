@@ -21,7 +21,7 @@ use dxfeed_graal::{
 use crate::args::{self, Arg, Parsed, optional, required};
 use crate::console;
 use crate::help::Info;
-use crate::redact::{redact, redact_arguments};
+use dxfeed_graal::redact::{redact, redact_arguments};
 
 use self::verdict::{Kind, LastError, Pair, Verdict};
 
