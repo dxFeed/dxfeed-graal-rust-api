@@ -13,7 +13,7 @@ readme = "README.md"
 keywords = ["dxfeed", "build", "deploy", "graal"]
 categories = ["development-tools::build-utils"]
 # What the build of a dependent needs; not the tests.
-include = ["/src/**", "/README.md"]
+include = ["/src/**", "/README.md", "/LICENSE"]
 
 [package.metadata.docs.rs]
 targets = [

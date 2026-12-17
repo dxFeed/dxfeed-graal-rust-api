@@ -22,6 +22,12 @@
   module `redact` masks other texts the same way; the Tools use it. `AuthToken` displays its scheme only, as
   `Basic ****`, unlike Java's `toString` and as the .NET API does; its getters give the value. `LoginHandlerSample`
   takes its token from the environment variable `AUTH_TOKEN`. See Secrets in Texts in the README.
+* **\[MDAPI-778]\[RUST]** The repository has a security policy (`SECURITY.md`: private reports through GitHub),
+  Dependabot updates of the actions and the cargo dependencies, and `CODEOWNERS`. Each Tools and Samples archive of a
+  release has a build provenance attestation (`gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api`).
+  The release builds Linux archives in an Oracle Linux 8 image pinned by digest, and installs rustup there from a
+  pinned `rustup-init` checked by its SHA-256. The crates `dxfeed-graal`, `dxfeed-graal-sys` and `dxfeed-graal-build`
+  carry the `LICENSE` file.
 
 ## v1.2.0
 

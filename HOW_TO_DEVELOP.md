@@ -41,3 +41,16 @@ The release workflow (`.github/workflows/release.yml`, see [HOW_TO_RELEASE.md](H
 request that touches it, the setup action, `xtask`, the tools, the samples, the deployment of the SDK library,
 `ReleaseNotes.md` or the root manifest: it builds and checks the Tools and Samples archives of every platform and
 publishes nothing. Its toolchain (`RUSTUP_TOOLCHAIN`) is the one of `build.yml`; change them together.
+
+Dependabot (`.github/dependabot.yml`) proposes the updates of the actions and the cargo dependencies weekly. Two pins
+are updated by hand:
+- the Oracle Linux 8 image of the release (`container` in `release.yml`), pinned by the digest of its multi-platform
+  index: take the new one with `docker buildx imagetools inspect oraclelinux:8` (the `Digest` line) and change both
+  entries;
+- rustup-init (`RUSTUP_VERSION` and the digests in `.github/actions/setup/action.yml`), used where a runner has no
+  rustup: take the version from https://static.rust-lang.org/rustup/release-stable.toml and the digests from
+  `https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256` for `x86_64-unknown-linux-gnu`
+  and `aarch64-unknown-linux-gnu`.
+
+Each published crate carries `LICENSE`, a copy of the one of the workspace; the CI checks that the copies match and
+that the packages have them.

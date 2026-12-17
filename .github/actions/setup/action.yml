@@ -16,14 +16,35 @@ inputs:
 runs:
   using: composite
   steps:
-    # The hosted images have rustup; the Linux arm64 image may not, so it is installed there without a toolchain.
+    # The hosted images have rustup; the Linux arm64 image and the Oracle Linux containers of the release may not, so
+    # rustup-init of a pinned version is installed there without a toolchain, after a check of its SHA-256
+    # (https://static.rust-lang.org/rustup/archive/<version>/<target>/rustup-init.sha256). Dependabot does not update
+    # this pin; HOW_TO_DEVELOP.md says how to.
     - name: Install Rust
       shell: bash
       env:
         EXTRA_TOOLCHAINS: ${{ inputs.extra-toolchains }}
+        RUSTUP_VERSION: 1.29.4
       run: |
         if ! command -v rustup > /dev/null; then
-          curl --proto '=https' --tlsv1.2 --retry 3 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)
+              target=x86_64-unknown-linux-gnu
+              digest=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+            Linux-aarch64)
+              target=aarch64-unknown-linux-gnu
+              digest=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+            *)
+              echo "no rustup on $(uname -s)-$(uname -m), and no pinned rustup-init for it" >&2
+              exit 1 ;;
+          esac
+          init="$RUNNER_TEMP/rustup-init"
+          curl --proto '=https' --tlsv1.2 --retry 3 -sSfo "$init" \
+            "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$target/rustup-init"
+          echo "$digest  $init" | sha256sum -c -
+          chmod +x "$init"
+          "$init" -y --profile minimal --default-toolchain none
+          rm -f "$init"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
         fi

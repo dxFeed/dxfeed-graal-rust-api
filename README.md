@@ -44,6 +44,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 - [Current State](#current-state)
 - [How To Develop](HOW_TO_DEVELOP.md)
 - [How To Release](HOW_TO_RELEASE.md), [Release Notes](ReleaseNotes.md)
+- [Security Policy](SECURITY.md)
 - [License](LICENSE)
 
 ## Overview
