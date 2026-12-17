@@ -1,10 +1,12 @@
 //! Gets dxFeed Graal Native SDK for the target and links it.
 //!
 //! The SDK comes from, in order: nowhere when `DOCS_RS` is set (no link directives); the unpacked archive in
-//! `DXFEED_GRAAL_SDK_DIR`, whose library is copied into `OUT_DIR`; the GitHub release archive, verified against a
-//! pinned SHA-256 and unpacked into `OUT_DIR` (feature `download`). With `DXFEED_GRAAL_SDK_CACHE_DIR` the verified
-//! archive is kept in that directory and reused by later builds after its digest is checked again. Linking always
-//! points at `OUT_DIR`, so cargo puts the library on the loader path for `cargo run` and `cargo test`.
+//! `DXFEED_GRAAL_SDK_DIR`, whose library is copied into `OUT_DIR` as it is (only the headers are checked); the GitHub
+//! release archive over HTTPS, verified against a pinned SHA-256 and unpacked into `OUT_DIR` within limits of size and
+//! entry count (feature `download`). With `DXFEED_GRAAL_SDK_CACHE_DIR` the verified archive is kept in that directory
+//! and reused by later builds after its digest is checked again. `DXFEED_GRAAL_SDK_SHA256` replaces the pinned digest,
+//! with a warning, to test the digest check. Linking always points at `OUT_DIR`, so cargo puts the library on the
+//! loader path for `cargo run` and `cargo test`.
 //!
 //! `DXFEED_GRAAL_SDK_VARIANT` selects the archive to download: `ce` (the default), `oracle` or `oracle-g1`. The crate
 //! sees the variant it links as `SDK_VARIANT`, `custom` for an SDK from `DXFEED_GRAAL_SDK_DIR`.
@@ -18,8 +20,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use sha2::{Digest, Sha256};
 
 #[cfg(feature = "download")]
+#[path = "build/checks.rs"]
+mod checks;
+#[cfg(feature = "download")]
 #[path = "build/retry.rs"]
 mod retry;
+#[cfg(feature = "download")]
+#[path = "build/unpack.rs"]
+mod unpack;
 
 const SDK_VERSION: &str = "3.20.0";
 const LIB_NAME: &str = "DxFeedGraalNativeSdk";
@@ -30,7 +38,7 @@ const VARIANT_VAR: &str = "DXFEED_GRAAL_SDK_VARIANT";
 const VARIANT_RUSTC_ENV: &str = "DXFEED_GRAAL_SYS_SDK_VARIANT";
 /// An absolute directory where downloaded archives are kept across builds; unset or empty means no cache.
 const CACHE_DIR_VAR: &str = "DXFEED_GRAAL_SDK_CACHE_DIR";
-/// Overrides the expected archive digest; only for testing the digest check.
+/// Replaces the pinned archive digest, with a warning; only for testing the digest check.
 const SHA256_OVERRIDE_VAR: &str = "DXFEED_GRAAL_SDK_SHA256";
 
 /// SHA-256 of every `*.h` at the SDK root (see `headers_digest`). The committed bindings were generated from these
@@ -364,7 +372,9 @@ fn download_sdk(archive: &Archive, _out_dir: &Path) -> Result<PathBuf> {
 }
 
 /// Downloads, verifies and unpacks the release archive into `OUT_DIR`, once. With a cache directory the archive is
-/// taken from it, or downloaded into it, and kept there.
+/// taken from it, or downloaded and put there. Either way the build writes its own copy of the archive in `OUT_DIR`,
+/// hashes the bytes as it writes them and unpacks that copy, so the archive cannot change between the check and the
+/// unpacking.
 #[cfg(feature = "download")]
 fn download_sdk(archive: &Archive, out_dir: &Path) -> Result<PathBuf> {
     let name = &archive.name;
@@ -372,32 +382,59 @@ fn download_sdk(archive: &Archive, out_dir: &Path) -> Result<PathBuf> {
     if sdk.is_dir() {
         return Ok(sdk);
     }
-    let source = Source {
-        url: format!("https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/download/v{SDK_VERSION}/{name}.zip"),
-        expected: env::var(SHA256_OVERRIDE_VAR).unwrap_or_else(|_| archive.sha256.to_owned()),
-    };
+    let expected = expected_digest(archive)?;
+    let url = format!("https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/download/v{SDK_VERSION}/{name}.zip");
+    let copy = out_dir.join(format!("{name}.zip"));
+    let part = out_dir.join(format!("{name}.zip.part"));
 
-    let cache_dir = cache_dir()?;
-    let archive = match &cache_dir {
-        Some(dir) => cached_archive(&source, dir, name)?,
-        None => {
-            let archive = out_dir.join(format!("{name}.zip"));
-            source.fetch(&out_dir.join(format!("{name}.zip.part")), &archive)?;
-            archive
-        }
-    };
+    let cached = cache_dir()?.map(|dir| dir.join(format!("{name}.zip")));
+    let from_cache = cached
+        .as_deref()
+        .is_some_and(|cached| copy_cached(cached, &part, &expected));
+    if !from_cache {
+        fetch(&url, &part, &expected)?;
+    }
+    fs::rename(&part, &copy).map_err(|e| format!("cannot rename {}: {e}", part.display()))?;
+    if let Some(cached) = cached.filter(|_| !from_cache) {
+        store_in_cache(&copy, &cached, &expected);
+    }
 
     // Unpack next to the final directory and rename it into place, so an interrupted build never leaves a partial SDK.
     let unpacking = out_dir.join(format!("{name}.unpacking"));
     if unpacking.exists() {
         fs::remove_dir_all(&unpacking).map_err(|e| format!("cannot remove {}: {e}", unpacking.display()))?;
     }
-    unpack(&archive, &unpacking).map_err(|e| format!("cannot unpack {}: {e}", archive.display()))?;
-    fs::rename(&unpacking, &sdk).map_err(|e| format!("cannot rename {}: {e}", unpacking.display()))?;
-    if cache_dir.is_none() {
-        let _ = fs::remove_file(&archive);
+    let unpacked = unpack::unpack(&copy, &unpacking, checks::MAX_ENTRIES, checks::MAX_UNPACKED_BYTES);
+    let _ = fs::remove_file(&copy);
+    if let Err(e) = unpacked {
+        let _ = fs::remove_dir_all(&unpacking);
+        return Err(format!("cannot unpack {url}: {e}"));
     }
+    fs::rename(&unpacking, &sdk).map_err(|e| format!("cannot rename {}: {e}", unpacking.display()))?;
     Ok(sdk)
+}
+
+/// The SHA-256 the archive must have: the pinned one, or that of `DXFEED_GRAAL_SDK_SHA256` with a warning.
+#[cfg(feature = "download")]
+fn expected_digest(archive: &Archive) -> Result<String> {
+    let value = env::var_os(SHA256_OVERRIDE_VAR);
+    let value = value
+        .as_deref()
+        .map(|value| {
+            value
+                .to_str()
+                .ok_or(format!("{SHA256_OVERRIDE_VAR} is not valid Unicode"))
+        })
+        .transpose()?;
+    let expected = checks::expected_digest(value, archive.sha256).map_err(|e| format!("{SHA256_OVERRIDE_VAR}: {e}"))?;
+    if expected != archive.sha256 {
+        println!(
+            "cargo::warning={SHA256_OVERRIDE_VAR} replaces the pinned SHA-256 {} of {}.zip with {expected}; it is meant \
+             only for testing the digest check",
+            archive.sha256, archive.name
+        );
+    }
+    Ok(expected)
 }
 
 /// The cache directory from `DXFEED_GRAAL_SDK_CACHE_DIR`. A relative path is rejected: build scripts run in the
@@ -417,49 +454,77 @@ fn cache_dir() -> Result<Option<PathBuf>> {
     Ok(Some(dir))
 }
 
-/// Returns the verified archive in the cache, downloading it first when it is missing or does not match the digest.
-/// Several builds may share the cache, so each downloads into its own `.part` file and renames it into place.
+/// Copies the cached archive to `part` and returns whether the copy has the expected digest. When the cached archive
+/// is missing, cannot be read or does not match, removes `part` and returns false, with a warning in the last two
+/// cases, so the archive is downloaded again; the download then replaces the cached file.
 #[cfg(feature = "download")]
-fn cached_archive(source: &Source, dir: &Path, name: &str) -> Result<PathBuf> {
-    let archive = dir.join(format!("{name}.zip"));
-    if archive.is_file() {
-        match file_digest(&archive) {
-            Ok(digest) if digest == source.expected => return Ok(archive),
-            Ok(digest) => println!(
-                "cargo::warning={} has SHA-256 {digest}, expected {}; downloading it again",
-                archive.display(),
-                source.expected
-            ),
-            Err(e) => println!(
-                "cargo::warning=cannot read {}: {e}; downloading it again",
-                archive.display()
-            ),
-        }
-        let _ = fs::remove_file(&archive);
+fn copy_cached(cached: &Path, part: &Path, expected: &str) -> bool {
+    if !cached.is_file() {
+        return false;
     }
+    let copied =
+        fs::File::open(cached).and_then(|file| copy_hashed(file, std::io::BufWriter::new(fs::File::create(part)?)));
+    let warning = match copied {
+        Ok(digest) if digest == expected => return true,
+        Ok(digest) => format!("{} has SHA-256 {digest}, expected {expected}", cached.display()),
+        Err(e) => format!("cannot copy {} to {}: {e}", cached.display(), part.display()),
+    };
+    println!("cargo::warning={warning}; downloading it again");
+    let _ = fs::remove_file(part);
+    false
+}
 
-    fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    remove_stale_parts(dir, name);
+/// Writes `reader` to `writer` and returns the SHA-256 of the bytes written.
+#[cfg(feature = "download")]
+fn copy_hashed(mut reader: impl std::io::Read, mut writer: impl std::io::Write) -> std::io::Result<String> {
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        writer.write_all(&buf[..n])?;
+    }
+    writer.flush()?;
+    Ok(hex(&hasher.finalize()))
+}
+
+/// Puts a copy of the verified archive in the cache for later builds. Several builds may share the cache, so each
+/// copies into its own `.part` file and renames it into place. A failure costs a later build only a download, so it is
+/// a warning, and none at all when another build has put the same archive there meanwhile, which also makes the
+/// rename fail on Windows while that build reads it.
+#[cfg(feature = "download")]
+fn store_in_cache(copy: &Path, cached: &Path, expected: &str) {
+    let (Some(dir), Some(file_name)) = (cached.parent(), cached.file_name()) else {
+        return;
+    };
+    let file_name = file_name.to_string_lossy();
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let part = dir.join(format!("{name}.zip.{}-{nanos}.part", std::process::id()));
-    match source.fetch(&part, &archive) {
-        Ok(()) => Ok(archive),
-        // Another build may have put a verified archive in place meanwhile, which also makes the rename fail on
-        // Windows while that build reads it.
-        Err(_) if file_digest(&archive).is_ok_and(|digest| digest == source.expected) => Ok(archive),
-        Err(e) => Err(e),
+    let part = dir.join(format!("{file_name}.{}-{nanos}.part", std::process::id()));
+    let stored = fs::create_dir_all(dir).and_then(|()| {
+        remove_stale_parts(dir, &file_name);
+        fs::copy(copy, &part)?;
+        fs::rename(&part, cached)
+    });
+    if let Err(e) = stored {
+        let _ = fs::remove_file(&part);
+        if !file_digest(cached).is_ok_and(|digest| digest == expected) {
+            println!("cargo::warning=cannot keep the archive in {}: {e}", dir.display());
+        }
     }
 }
 
-/// Removes `.part` files of downloads that were killed midway, which no later build reuses. A part file older than
-/// an hour cannot belong to a running download: each attempt starts the file afresh and gives up after ten minutes.
+/// Removes `.part` files of cache writes that were killed midway, which no later build reuses. A part file older than
+/// an hour cannot belong to a running build: a copy into the cache takes seconds.
 #[cfg(feature = "download")]
-fn remove_stale_parts(dir: &Path, name: &str) {
+fn remove_stale_parts(dir: &Path, file_name: &str) {
     let Ok(entries) = fs::read_dir(dir) else { return };
-    let prefix = format!("{name}.zip.");
+    let prefix = format!("{file_name}.");
     for entry in entries.flatten() {
-        let file_name = entry.file_name();
-        let file_name = file_name.to_string_lossy();
+        let entry_name = entry.file_name();
+        let entry_name = entry_name.to_string_lossy();
         let stale = || {
             entry
                 .metadata()
@@ -468,65 +533,42 @@ fn remove_stale_parts(dir: &Path, name: &str) {
                 .and_then(|time| time.elapsed().ok())
                 .is_some_and(|age| age > Duration::from_secs(60 * 60))
         };
-        if file_name.starts_with(&prefix) && file_name.ends_with(".part") && stale() {
+        if entry_name.starts_with(&prefix) && entry_name.ends_with(".part") && stale() {
             let _ = fs::remove_file(entry.path());
         }
     }
 }
 
-/// The release archive and its expected SHA-256.
+/// Downloads `url` to `part` and checks its digest. Removes `part` on failure.
 #[cfg(feature = "download")]
-struct Source {
-    url: String,
-    expected: String,
-}
-
-#[cfg(feature = "download")]
-impl Source {
-    /// Downloads the archive to `part`, checks its digest and renames it to `archive`. Removes `part` on failure.
-    fn fetch(&self, part: &Path, archive: &Path) -> Result<()> {
-        let Self { url, expected } = self;
-        let hint = format!("or set {SDK_DIR_VAR} to an unpacked copy of {url}");
-        let result = match download(url, part) {
-            Err((e, attempts)) => {
-                let plural = if attempts == 1 { "" } else { "s" };
-                Err(format!(
-                    "cannot download {url} after {attempts} attempt{plural}: {e}; check the network {hint}"
-                ))
-            }
-            Ok(digest) if digest != *expected => {
-                Err(format!("{url} has SHA-256 {digest}, expected {expected}; {hint}"))
-            }
-            Ok(_) => fs::rename(part, archive).map_err(|e| format!("cannot rename {}: {e}", part.display())),
-        };
-        if result.is_err() {
-            let _ = fs::remove_file(part);
+fn fetch(url: &str, part: &Path, expected: &str) -> Result<()> {
+    let hint = format!("or set {SDK_DIR_VAR} to an unpacked copy of {url}");
+    let result = match download(url, part) {
+        Err((e, attempts)) => {
+            let plural = if attempts == 1 { "" } else { "s" };
+            Err(format!(
+                "cannot download {url} after {attempts} attempt{plural}: {e}; check the network {hint}"
+            ))
         }
-        result
+        Ok(digest) if digest != expected => Err(format!("{url} has SHA-256 {digest}, expected {expected}; {hint}")),
+        Ok(_) => Ok(()),
+    };
+    if result.is_err() {
+        let _ = fs::remove_file(part);
     }
+    result
 }
 
 /// SHA-256 of the file at `path`.
 #[cfg(feature = "download")]
 fn file_digest(path: &Path) -> std::io::Result<String> {
-    use std::io::Read;
-
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Ok(hex(&hasher.finalize()))
+    copy_hashed(fs::File::open(path)?, std::io::sink())
 }
 
 /// Writes the body of `url` to `path` and returns its SHA-256. Uses the proxy environment variables and the
-/// operating system's certificate store. Tries again after a transient failure, such as a timeout or a 502, which
-/// GitHub release downloads sometimes give; returns the last error and the number of attempts made.
+/// operating system's certificate store, and refuses plain HTTP, also in a redirect. Tries again after a transient
+/// failure, such as a timeout or a 502, which GitHub release downloads sometimes give; returns the last error and the
+/// number of attempts made.
 #[cfg(feature = "download")]
 fn download(url: &str, path: &Path) -> std::result::Result<String, (String, u32)> {
     use ureq::tls::{RootCerts, TlsConfig};
@@ -534,6 +576,7 @@ fn download(url: &str, path: &Path) -> std::result::Result<String, (String, u32)
     // ureq has no timeouts by default, so a stalled connection would hang the build forever. The global limit
     // assumes the SDK archive downloads within 10 minutes.
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
         .tls_config(TlsConfig::builder().root_certs(RootCerts::PlatformVerifier).build())
         .timeout_connect(Some(Duration::from_secs(30)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
@@ -595,28 +638,6 @@ fn network_failure(error: &ureq::Error) -> retry::Failure {
         }
         _ => retry::Failure::Permanent,
     }
-}
-
-#[cfg(feature = "download")]
-fn unpack(archive: &Path, dir: &Path) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)?;
-    for i in 0..zip.len() {
-        let mut entry = zip.by_index(i)?;
-        // enclosed_name() rejects absolute paths and `..`, so nothing lands outside `dir`.
-        let Some(relative) = entry.enclosed_name() else {
-            return Err(format!("unsafe path {:?} in the archive", entry.name()).into());
-        };
-        let path = dir.join(relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&path)?;
-        } else {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            std::io::copy(&mut entry, &mut fs::File::create(&path)?)?;
-        }
-    }
-    Ok(())
 }
 
 fn hex(bytes: &[u8]) -> String {

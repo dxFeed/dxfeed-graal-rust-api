@@ -8,8 +8,11 @@ The bindings are generated and committed, so the build needs neither libclang no
 gets the SDK library for the target:
 
 - from `DXFEED_GRAAL_SDK_DIR`, an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip`), for offline builds;
-- otherwise (the default feature `download`) from the GitHub release of the SDK, verified against a pinned SHA-256;
-  `DXFEED_GRAAL_SDK_CACHE_DIR`, an absolute directory, keeps the archive across builds.
+- otherwise (the default feature `download`) from the GitHub release of the SDK over HTTPS, verified against a pinned
+  SHA-256; `DXFEED_GRAAL_SDK_CACHE_DIR`, an absolute directory, keeps the archive across builds.
+
+The `dxfeed-graal` crate forwards the feature as its own default feature `download`, so an application turns it off
+with `default-features = false` on `dxfeed-graal`.
 
 `DXFEED_GRAAL_SDK_VARIANT` selects the archive to download: `ce` (the default, the regular archive), `oracle` (built by
 Oracle GraalVM with `-O3`; Windows x64, Linux x64 and arm64, macOS arm64) or `oracle-g1` (the same with the G1 garbage

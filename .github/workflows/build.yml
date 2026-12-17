@@ -133,6 +133,68 @@ jobs:
       - name: check-deploy
         run: cargo run --locked -p xtask -- check-deploy
 
+      # dxfeed-graal without its default feature download: no HTTP, TLS or archive crate in the build, a failure
+      # without DXFEED_GRAAL_SDK_DIR, and the tests of the SDK with the archive that the steps above unpacked. Last, as
+      # it builds dxfeed-graal-sys with other features.
+      - name: Without the download feature
+        run: |
+          # The same pattern must find the crates in the default build, so a change of names cannot silence it.
+          crates='^(ureq|zip|rustls|ring) '
+          tree="$(cargo tree --locked -p dxfeed-graal -e normal,build --prefix none)"
+          if ! grep -qE "$crates" <<< "$tree"; then
+            echo "the default build of dxfeed-graal has none of the crates of the download feature" >&2
+            exit 1
+          fi
+          tree="$(cargo tree --locked -p dxfeed-graal --no-default-features -e normal,build --prefix none)"
+          if ! grep -q '^dxfeed-graal-sys ' <<< "$tree"; then
+            echo "$tree"
+            echo "the tree of dxfeed-graal without the download feature has no dxfeed-graal-sys" >&2
+            exit 1
+          fi
+          if grep -E "$crates" <<< "$tree"; then
+            echo "dxfeed-graal without the download feature still builds the crates above" >&2
+            exit 1
+          fi
+          if output="$(cargo build --locked -p dxfeed-graal --no-default-features 2>&1)"; then
+            echo "the build without the download feature and DXFEED_GRAAL_SDK_DIR passed" >&2
+            exit 1
+          fi
+          if ! grep -qF 'or enable the `download` feature' <<< "$output"; then
+            echo "$output"
+            echo "the build without the download feature failed for another reason" >&2
+            exit 1
+          fi
+          sdk="$(ls -d target/debug/build/dxfeed-graal-sys-*/out/graal-native-sdk-*/ | head -n 1)"
+          # An absolute path, in the Windows form on Windows: the build script runs in the package directory.
+          export DXFEED_GRAAL_SDK_DIR="$(cd "$sdk" && { pwd -W 2>/dev/null || pwd; })"
+          cargo test --locked -p dxfeed-graal-sys --no-default-features
+          cargo build --locked -p dxfeed-graal --no-default-features
+
+      # In a target directory of its own: a build that has unpacked the SDK does not check the archive again. The
+      # archive in the cache (DXFEED_GRAAL_SDK_CACHE_DIR, filled by the steps above) does not match either, and stays.
+      - name: A digest override that does not match fails the build
+        if: matrix.name == 'linux-x64'
+        run: |
+          zeros=0000000000000000000000000000000000000000000000000000000000000000
+          cached="$(sha256sum "$DXFEED_GRAAL_SDK_CACHE_DIR"/graal-native-sdk-*.zip)"
+          if output="$(DXFEED_GRAAL_SDK_SHA256=$zeros cargo build --locked -p dxfeed-graal-sys \
+              --target-dir target/sha256-override 2>&1)"; then
+            echo "the build with DXFEED_GRAAL_SDK_SHA256=$zeros passed" >&2
+            exit 1
+          fi
+          for expected in "DXFEED_GRAAL_SDK_SHA256 replaces the pinned SHA-256" \
+              "expected $zeros; downloading it again" "expected $zeros; or set DXFEED_GRAAL_SDK_DIR"; do
+            if ! grep -qF "$expected" <<< "$output"; then
+              echo "$output"
+              echo "the build with DXFEED_GRAAL_SDK_SHA256=$zeros failed without \"$expected\"" >&2
+              exit 1
+            fi
+          done
+          if [ "$(sha256sum "$DXFEED_GRAAL_SDK_CACHE_DIR"/graal-native-sdk-*.zip)" != "$cached" ]; then
+            echo "the build with DXFEED_GRAAL_SDK_SHA256=$zeros changed the cached archive" >&2
+            exit 1
+          fi
+
   # The variants of the SDK (DXFEED_GRAAL_SDK_VARIANT): the tests and the deployment check with the oracle archive on
   # Windows x64 and Linux x64 and with the oracle-g1 archive on Linux x64.
   sdk-variant:
