@@ -91,13 +91,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Linux: Oracle Linux 8, as the C++ release, so the executables need glibc 2.28, not that of the runner.
+          # Linux: Oracle Linux 8, as the C++ release, so the executables need glibc 2.28, not that of the runner. The
+          # image is pinned by the digest of its multi-platform index (HOW_TO_DEVELOP.md says how to update it).
           - name: linux-x64
             image: ubuntu-24.04
-            container: oraclelinux:8
+            container: oraclelinux:8@sha256:da79d1c2f2843d535a6f7f6859fb312636c7f2aa9d0c48a99af1d90a3f5904aa
           - name: linux-aarch64
             image: ubuntu-24.04-arm
-            container: oraclelinux:8
+            container: oraclelinux:8@sha256:da79d1c2f2843d535a6f7f6859fb312636c7f2aa9d0c48a99af1d90a3f5904aa
           - name: win-x64
             image: windows-2022
           - name: osx-aarch64
@@ -108,6 +109,11 @@ jobs:
     # Empty for Windows and macOS: the job runs on the runner.
     container: ${{ matrix.container }}
     timeout-minutes: 60
+    # id-token and attestations: the build provenance of the archives.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       # Before the checkout: git for it, gcc as the linker, tar and gzip for the caches and the archives, and zlib,
       # which the SDK library needs.
@@ -128,6 +134,15 @@ jobs:
         env:
           TAG: ${{ needs.notes.outputs.tag }}
         run: cargo run --locked -p xtask -- package "$TAG" dist
+
+      # The build provenance of each archive, signed through Sigstore and kept by GitHub:
+      # gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api. A tag and a manual run (the trial run of
+      # HOW_TO_RELEASE.md) attest; a pull request and a fork do not.
+      - name: Attest the build provenance
+        if: github.event_name != 'pull_request' && github.repository == 'dxFeed/dxfeed-graal-rust-api'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -16,7 +16,7 @@ readme = "../README.md"
 keywords = ["dxfeed", "market-data", "finance", "trading", "graal"]
 categories = ["api-bindings", "finance"]
 # What the build of a dependent needs; not the tests.
-include = ["/src/**", "/build.rs", "/tests/**"]
+include = ["/src/**", "/build.rs", "/tests/**", "/LICENSE"]
 
 [dependencies]
 dxfeed-graal-sys = { version = "1.2.0", path = "../dxfeed-graal-sys" }

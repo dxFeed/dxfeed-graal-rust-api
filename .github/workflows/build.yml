@@ -81,6 +81,14 @@ jobs:
       - name: Packages
         run: cargo package --locked -p dxfeed-graal-sys -p dxfeed-graal-build -p dxfeed-graal
 
+      # Each package carries the licence text: a copy of LICENSE of the workspace in the folder of the crate.
+      - name: Licence files of the packages
+        run: |
+          for crate in dxfeed-graal-sys dxfeed-graal-build dxfeed-graal; do
+            cmp LICENSE "$crate/LICENSE"
+            cargo package --locked --list -p "$crate" | grep -qx LICENSE || { echo "$crate: no LICENSE in the package" >&2; exit 1; }
+          done
+
   build:
     name: ${{ matrix.name }}
     strategy:

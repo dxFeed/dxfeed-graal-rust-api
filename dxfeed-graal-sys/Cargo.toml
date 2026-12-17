@@ -15,7 +15,7 @@ readme = "README.md"
 keywords = ["dxfeed", "market-data", "finance", "ffi", "graal"]
 categories = ["external-ffi-bindings", "finance"]
 # What the build of a dependent needs; not the tests.
-include = ["/src/**", "/build.rs", "/build/**", "/tests/**", "/README.md"]
+include = ["/src/**", "/build.rs", "/build/**", "/tests/**", "/README.md", "/LICENSE"]
 
 [features]
 default = ["download"]

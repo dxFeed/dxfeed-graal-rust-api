@@ -8,7 +8,9 @@ the section `## vX.Y.Z`. The tag starts the release workflow (`.github/workflows
 2. On Linux x64 and arm64 (Oracle Linux 8 containers, so the executables need glibc 2.28 or newer), Windows x64 and
    macOS arm64 and x64, it builds `Tools` and the samples in release, packs the Tools and Samples archives, unpacks them
    and runs `Tools` and a sample from the unpacked folders.
-3. It publishes the GitHub release: the text is the notes section, the assets are the ten archives and `SHA256SUMS`.
+3. It attests the build provenance of each archive, then publishes the GitHub release: the text is the notes section,
+   the assets are the ten archives and `SHA256SUMS`.
+   `gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api` checks an archive (SECURITY.md).
 4. It publishes the crates `dxfeed-graal-sys`, `dxfeed-graal-build` and `dxfeed-graal` on crates.io (see
    [Crates](#crates)). Pushing the tag is the decision to publish: nothing waits for an approval.
 
@@ -105,7 +107,8 @@ The tag decides how the release is published:
   maintainers; publish or delete it on the Releases page, and delete its tag with it.
 
 A trial run that publishes nothing: start the release workflow by hand (Actions, Release, Run workflow) on any branch;
-it builds and checks the archives of the workspace version and keeps them as artifacts of the run.
+it builds, checks and attests the archives of the workspace version and keeps them as artifacts of the run. A pull
+request builds and checks them without attestations.
 
 ## Archives
 

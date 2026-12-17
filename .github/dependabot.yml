@@ -1,0 +1,37 @@
+# Copyright (c) 2026 Devexperts LLC.
+# SPDX-License-Identifier: MPL-2.0
+
+# The actions in .github/workflows and in the local actions of .github/actions are pinned by commit SHA; Dependabot
+# proposes the updates (the SHA and the version comment) weekly, and those of the cargo dependencies too: for each
+# ecosystem the minor and patch updates in one pull request, and every major update in a pull request of its own, so
+# that a breaking major version can be checked and merged separately. "/" covers the workflows and the workspace; a
+# local action is found only through its own directory. The MSRV job of build.yml catches a dependency that needs a
+# newer Rust. The image of the release containers and the pin of rustup-init are updated by hand (HOW_TO_DEVELOP.md).
+# Dependabot reads this file from the default branch only, and the pull requests target it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
