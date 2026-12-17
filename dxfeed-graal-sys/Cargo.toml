@@ -27,6 +27,10 @@ sha2 = "0.11.1"
 ureq = { version = "3.5.0", default-features = false, features = ["rustls", "platform-verifier"], optional = true }
 zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"], optional = true }
 
+[dev-dependencies]
+# tests/unpack.rs writes the archives it unpacks.
+zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
 [package.metadata.docs.rs]
 targets = [
     "x86_64-unknown-linux-gnu",

@@ -28,6 +28,11 @@
   The release builds Linux archives in an Oracle Linux 8 image pinned by digest, and installs rustup there from a
   pinned `rustup-init` checked by its SHA-256. The crates `dxfeed-graal`, `dxfeed-graal-sys` and `dxfeed-graal-build`
   carry the `LICENSE` file.
+* **\[MDAPI-779]\[RUST]** The SDK download of `dxfeed-graal-sys`: HTTPS only, also in a redirect; the build unpacks
+  the copy of the archive whose SHA-256 it has checked, and fails on an archive of more than 4096 entries or 1 GiB
+  unpacked. `DXFEED_GRAAL_SDK_SHA256` must be 64 hex digits and gives a build warning. A cached archive that does not
+  match is kept until a download replaces it. `dxfeed-graal` has the default feature `download`; turning the default
+  features off builds without the HTTP, TLS and archive crates, with the SDK from `DXFEED_GRAAL_SDK_DIR`.
 
 ## v1.2.0
 

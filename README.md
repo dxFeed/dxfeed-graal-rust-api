@@ -169,15 +169,22 @@ the executables of an application (see [Running and Deployment](#running-and-dep
 The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
 
 - `DXFEED_GRAAL_SDK_DIR` names an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip` from the
-  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.20.0)). Use it for offline builds.
-- Otherwise the default feature `download` fetches that archive from GitHub and checks its pinned SHA-256. The download
-  honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the operating system's
-  certificate store. A timeout, a failed connection or an HTTP 429 or 5xx response is retried, three attempts in all.
+  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.20.0)). Use it for offline builds. Its
+  headers are checked (see below); its library is used as it is.
+- Otherwise the default feature `download` fetches that archive from GitHub over HTTPS and checks its pinned SHA-256.
+  The download honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the
+  operating system's certificate store. A timeout, a failed connection or an HTTP 429 or 5xx response is retried, three
+  attempts in all. The build unpacks the copy of the archive whose digest it has checked, and fails if the archive has
+  more than 4096 entries or unpacks to more than 1 GiB.
 - `DXFEED_GRAAL_SDK_CACHE_DIR`, an absolute path, keeps the downloaded archive in that directory, so a clean build or
   another target directory reuses it instead of downloading 21 MB again. The archive's SHA-256 is checked on every
   reuse; one that does not match is downloaded again with a warning. Without the variable nothing is written outside
   the build directory.
-- With `--no-default-features` and no `DXFEED_GRAAL_SDK_DIR`, the build fails.
+- `DXFEED_GRAAL_SDK_SHA256` replaces the pinned SHA-256 of the archive, with a build warning. It is meant only for
+  testing the digest check.
+- To build without the HTTP, TLS and archive crates of the download, turn the default features off:
+  `dxfeed-graal = { version = "1", default-features = false }`. Such a build needs `DXFEED_GRAAL_SDK_DIR` and fails
+  without it.
 - `DXFEED_GRAAL_SDK_VARIANT` selects the variant of the archive (see [SDK Variants](#sdk-variants)).
 
 The build fails if the SDK headers differ from those the committed bindings were generated from.

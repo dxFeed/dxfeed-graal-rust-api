@@ -19,10 +19,14 @@ categories = ["api-bindings", "finance"]
 include = ["/src/**", "/build.rs", "/tests/**", "/LICENSE"]
 
 [dependencies]
-dxfeed-graal-sys = { version = "1.2.0", path = "../dxfeed-graal-sys" }
+dxfeed-graal-sys = { version = "1.2.0", path = "../dxfeed-graal-sys", default-features = false }
 futures-core = { version = "0.3.31", optional = true, default-features = false }
 
 [features]
+default = ["download"]
+# Downloads the SDK archive from the GitHub release when DXFEED_GRAAL_SDK_DIR is not set. Without it the build needs
+# DXFEED_GRAAL_SDK_DIR and compiles no HTTP, TLS or archive crate.
+download = ["dxfeed-graal-sys/download"]
 # The futures_core::Stream trait for EventStream, TaggedEventStream and ModelStream; the streams work without it
 # through their own next and poll_next.
 stream = ["dep:futures-core"]
