@@ -2,6 +2,7 @@
 //! the first signal asks the run to stop, the second ends the process at once with the default action of the signal.
 
 use std::ffi::c_int;
+use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
@@ -57,31 +58,46 @@ pub struct SignalWatcher {
     previous: Vec<(c_int, libc::sighandler_t)>,
 }
 
+/// Starts the thread of the watcher.
+type Spawn = fn(Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>>;
+
+fn spawn_thread(watch: Box<dyn FnOnce() + Send>) -> io::Result<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name("NetTest signals".to_owned())
+        .spawn(watch)
+}
+
 impl SignalWatcher {
-    /// Installs the handler; the first signal sets `signalled` and requests the stop.
-    pub fn install(stop: Arc<Stop>, signalled: Arc<AtomicBool>) -> Self {
+    /// Installs the handler; the first signal sets `signalled` and requests the stop. Fails when the thread does not
+    /// start, and then leaves the handlers as they were: a signal would otherwise not stop the run.
+    pub fn install(stop: Arc<Stop>, signalled: Arc<AtomicBool>) -> io::Result<Self> {
+        Self::install_with(stop, signalled, spawn_thread)
+    }
+
+    fn install_with(stop: Arc<Stop>, signalled: Arc<AtomicBool>, spawn: Spawn) -> io::Result<Self> {
         RECEIVED.store(false, Ordering::SeqCst);
+        let done = Arc::new(AtomicBool::new(false));
+        let watching = Arc::clone(&done);
+        let thread = spawn(Box::new(move || {
+            while !watching.load(Ordering::SeqCst) {
+                if RECEIVED.load(Ordering::SeqCst) {
+                    signalled.store(true, Ordering::SeqCst);
+                    stop.request();
+                    break;
+                }
+                std::thread::sleep(POLL_PERIOD);
+            }
+        }))?;
         let previous = WATCHED
             .iter()
             // SAFETY: the signal numbers are valid and the handler only touches an atomic and calls `signal`/`raise`.
             .map(|&signal| (signal, unsafe { libc::signal(signal, handler()) }))
             .collect();
-        let done = Arc::new(AtomicBool::new(false));
-        let watching = Arc::clone(&done);
-        let thread = std::thread::Builder::new()
-            .name("NetTest signals".to_owned())
-            .spawn(move || {
-                while !watching.load(Ordering::SeqCst) {
-                    if RECEIVED.load(Ordering::SeqCst) {
-                        signalled.store(true, Ordering::SeqCst);
-                        stop.request();
-                        break;
-                    }
-                    std::thread::sleep(POLL_PERIOD);
-                }
-            })
-            .ok();
-        SignalWatcher { done, thread, previous }
+        Ok(SignalWatcher {
+            done,
+            thread: Some(thread),
+            previous,
+        })
     }
 
     /// Whether a signal came.
@@ -103,5 +119,48 @@ impl Drop for SignalWatcher {
                 libc::signal(signal, restored);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The handler of SIGINT now; it is put back at once.
+    fn sigint_handler() -> libc::sighandler_t {
+        // SAFETY: the handler read is installed again unchanged.
+        unsafe {
+            let current = libc::signal(libc::SIGINT, libc::SIG_DFL);
+            libc::signal(libc::SIGINT, current);
+            current
+        }
+    }
+
+    // One test, since both cases change the handlers of the process.
+    #[test]
+    fn the_handlers_are_installed_only_with_a_running_watcher() {
+        let before = sigint_handler();
+        let stop = Arc::new(Stop::default());
+        let signalled = Arc::new(AtomicBool::new(false));
+
+        let failed = SignalWatcher::install_with(Arc::clone(&stop), Arc::clone(&signalled), |_| {
+            Err(io::Error::other("no threads"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(sigint_handler(), before, "a failed watcher keeps the default action");
+
+        let watcher = SignalWatcher::install(Arc::clone(&stop), Arc::clone(&signalled)).unwrap();
+        assert_eq!(sigint_handler(), handler());
+        // SAFETY: the handler of the watcher takes the signal.
+        unsafe {
+            libc::raise(libc::SIGINT);
+        }
+        assert!(
+            stop.wait_for(Duration::from_secs(5)),
+            "the first signal requests the stop"
+        );
+        assert!(signalled.load(Ordering::SeqCst) && watcher.received());
+        drop(watcher);
+        assert_eq!(sigint_handler(), before, "the drop restores the handler");
     }
 }
