@@ -1,11 +1,12 @@
 //! The Diagnose tool as a child process against a publisher of the test process; the network is loopback only.
 #![cfg(feature = "experimental")]
 
+use std::io::ErrorKind;
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::process::{Command, Output};
-use std::sync::Arc;
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
@@ -60,9 +61,16 @@ impl Drop for QuotePublisher {
     }
 }
 
+/// Keeps the probe listeners of [`free_port`] out of the children of the test process. On macOS the standard library
+/// makes a socket and marks it close-on-exec in a second call, and `Command` spawns without closing the other
+/// descriptors, so a child spawned meanwhile inherits the probe, which then goes on listening in the child after the
+/// test closed its copy. Probes are made under the read lock and children are spawned under the write lock.
+static SPAWNING: RwLock<()> = RwLock::new(());
+
 /// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
 /// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the
-/// publisher; it is distinct within the test binary.
+/// publisher; it is distinct within the test binary. Each address is checked on its own, since macOS lets a socket bind
+/// an address next to a listener of the wildcard address of the other family; a host without IPv6 skips that check.
 fn free_port() -> u16 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     const FIRST: u32 = 20000;
@@ -70,7 +78,11 @@ fn free_port() -> u16 {
     let offset = std::process::id() % 500 * 20;
     loop {
         let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
-        if TcpListener::bind(("0.0.0.0", port)).is_ok() && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        let _guard = SPAWNING.read().unwrap_or_else(PoisonError::into_inner);
+        if TcpListener::bind(("0.0.0.0", port)).is_ok()
+            && TcpListener::bind(("127.0.0.1", port)).is_ok()
+            && !TcpListener::bind(("::", port)).is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
+        {
             return port;
         }
     }
@@ -93,7 +105,17 @@ impl Drop for TempFile {
 }
 
 fn tools(args: &[&str]) -> (Option<i32>, String) {
-    let Output { status, stdout, stderr } = Command::new(env!("CARGO_BIN_EXE_Tools")).args(args).output().unwrap();
+    let child = {
+        let _guard = SPAWNING.write().unwrap_or_else(PoisonError::into_inner);
+        Command::new(env!("CARGO_BIN_EXE_Tools"))
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
     let text = format!(
         "{}{}",
         String::from_utf8_lossy(&stdout),

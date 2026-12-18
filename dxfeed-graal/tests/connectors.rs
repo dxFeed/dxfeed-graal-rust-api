@@ -619,6 +619,13 @@ mod experimental {
         wait_until("the connector to connect", || {
             connector.get_state().unwrap() == MessageConnectorState::Connected
         });
+        // The client is connected once the handshake is done, before the publisher accepts. A publisher closed in
+        // between may still accept the connection after it stopped listening and leave it open, so the close would
+        // never reach the feed.
+        let server = only_connector(&publisher);
+        wait_until("the publisher to accept", || {
+            server.get_connection_count().unwrap() == 1
+        });
         assert_eq!(connector.get_last_error().unwrap(), None);
         publisher.close().unwrap();
         let mut last = None;
