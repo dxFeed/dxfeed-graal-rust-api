@@ -3571,14 +3571,6 @@ unsafe extern "C" {
     ) -> i32;
 }
 unsafe extern "C" {
-    #[doc = " @brief Creates a <b>new</b> endpoint with the given role on every call, the same as\n dxfg_v4_DXEndpoint_createWithRole().\n\n Unlike the Java `DXEndpoint.getInstance(Role)`, this function does not return a singleton: the SDK calls\n `DXEndpoint.create(Role)`. Prefer dxfg_v4_DXEndpoint_newBuilder() (or dxfg_v4_DXEndpoint_createWithRole()) in the new\n code.\n\n Java: `DXEndpoint.create(DXEndpoint.Role)`.\n\n @deprecated Use dxfg_v4_DXEndpoint_createWithRole(), which does the same: the name of this function promises the\n singleton of the Java `DXEndpoint.getInstance(Role)`, which it does not return. Deprecated since 3.16.0, removed in\n 4.0.0.\n\n @param[in] thread The current GraalVM Isolate's thread.\n @param[in] role The role of the endpoint.\n @param[out] endpoint The pointer to the variable that receives the new endpoint. The caller owns the endpoint: close\n it with dxfg_v4_DXEndpoint_close() or dxfg_v4_DXEndpoint_closeAndAwaitTermination() and free its handle with\n dxfg_v4_JavaObjectHandler_release(); must not be NULL.\n @return #DXFG_EXECUTE_SUCCESSFULLY (0) on successful function execution or #DXFG_EXECUTE_FAIL (-1) on error. Use\n dxfg_v4_get_and_clear_thread_exception() to determine if an exception was thrown."]
-    pub fn dxfg_v4_DXEndpoint_getInstanceWithRole(
-        thread: *mut graal_isolatethread_t,
-        role: dxfg_v4_endpoint_role_t,
-        endpoint: *mut *mut dxfg_v4_endpoint_t,
-    ) -> i32;
-}
-unsafe extern "C" {
     #[doc = " @brief Creates a new endpoint with the #DXFG_ENDPOINT_ROLE_FEED role.\n\n Java: `DXEndpoint.create()`.\n\n @param[in] thread The current GraalVM Isolate's thread.\n @param[out] endpoint The pointer to the variable that receives the new endpoint. The caller owns the endpoint: close\n it with dxfg_v4_DXEndpoint_close() or dxfg_v4_DXEndpoint_closeAndAwaitTermination() and free its handle with\n dxfg_v4_JavaObjectHandler_release(); must not be NULL.\n @return #DXFG_EXECUTE_SUCCESSFULLY (0) on successful function execution or #DXFG_EXECUTE_FAIL (-1) on error. Use\n dxfg_v4_get_and_clear_thread_exception() to determine if an exception was thrown."]
     pub fn dxfg_v4_DXEndpoint_create(thread: *mut graal_isolatethread_t, endpoint: *mut *mut dxfg_v4_endpoint_t)
         -> i32;

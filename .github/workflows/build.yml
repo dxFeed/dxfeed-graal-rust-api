@@ -76,6 +76,13 @@ jobs:
       - name: experimental boundary
         run: cargo run --locked -p xtask -- check-experimental
 
+      # The bindings, the SDK versions and the feature names match dxfg-api.json of the SDK that the rustdoc steps
+      # unpacked, and no source names a deprecated SDK function (xtask/src/api.rs).
+      - name: SDK API contract
+        run: |
+          sdk="$(ls -d target/debug/build/dxfeed-graal-sys-*/out/graal-native-sdk-*/ | head -n 1)"
+          cargo run --locked -p xtask -- check-api "$sdk"
+
       # The crates of the API as crates.io gets them: packed, then built from the packages (HOW_TO_RELEASE.md). Not
       # publish --dry-run, which fails once the version is on crates.io.
       - name: Packages
