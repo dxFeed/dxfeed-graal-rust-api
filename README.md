@@ -879,6 +879,10 @@ cd samples/API/PrintQuoteEventsSample
   and handle periodic token updates
 - [x] [ConnectSample](samples/API/ConnectSample/main.rs)
   demonstrates how to connect to the endpoint and subscribe to various market events
+- [x] [DXFeedFilterSample](samples/API/DXFeedFilterSample/main.rs)
+  demonstrates how a feed filter accepts subscriptions and events by symbol patterns, classifies them into named
+  categories and backs the updates of dynamic filters with its tracker; it needs no connection (cargo feature
+  `experimental`: `cargo run --features experimental --bin DXFeedFilterSample`)
 - [x] [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs)
   demonstrates how a login handler gives a connection an auth token whenever the server asks for one, and how to
   renew the token without a restart; without arguments it starts a local publisher that requires a login, so it runs
@@ -944,6 +948,8 @@ cargo run --features tui --bin TimeAndSalesConsoleSample -- AAPL
   is a simple demonstration of how to get instrument profiles
 - [x] [IpfLiveSample](samples/IPF/IpfLiveSample/main.rs)
   is a simple demonstration of how to get live updates of instrument profiles
+- [x] [IpfWriteSample](samples/IPF/IpfWriteSample/main.rs)
+  demonstrates how to write instrument profiles to a file (zip, gzip or plain text by its name) and read them back
 - [x] [OptionChainSample](samples/IPF/OptionChainSample/main.rs)
   demonstrates how to build option chains, and prints quotes for nearby option strikes
 
@@ -992,6 +998,12 @@ cargo run --features gui --bin DXFeedTimeAndSalesSample
 
 - [x] [DXFeedCandleChartSample](samples/UI/DXFeedCandleChartSample/main.rs)
   draws the candles of a candle symbol from a from-time as a candlestick chart with `TimeSeriesTxModel`
+- [x] [DXFeedMarketDepthSample](samples/UI/DXFeedMarketDepthSample/main.rs)
+  shows the bid and ask orders of a symbol with `OrderBookModel`, its filter and lot size, and the description of the
+  instrument from `Profile`
+- [x] [DXFeedPriceLevelBookSample](samples/UI/DXFeedPriceLevelBookSample/main.rs)
+  shows the price levels of a symbol that the `PriceLevelBook` of `PriceLevelBookSample` sums up from the orders of a
+  market-by-order source, with the depth and the aggregation period changed in the running book
 - [x] [DXFeedTimeAndSalesSample](samples/UI/DXFeedTimeAndSalesSample/main.rs)
   shows the last trades of a symbol with `IndexedTxModel` and the description of the instrument from `Profile`
 

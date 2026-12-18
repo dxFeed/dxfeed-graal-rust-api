@@ -39,6 +39,11 @@
   `dxfeed-graal-sys` leave out the functions that the SDK deprecates; `dxfg_v4_DXEndpoint_getInstanceWithRole` stays
   as a `#[deprecated]` declaration until the next major version. CI checks the bindings, the macro values and the
   feature names against the description of the SDK API (`xtask check-api`).
+* **\[MDAPI-781]\[RUST]** New samples: `IpfWriteSample` writes instrument profiles to a file and reads them back,
+  `DXFeedFilterSample` (cargo feature `experimental`) shows feed filters, and the window samples
+  `DXFeedMarketDepthSample` (`OrderBookModel`) and `DXFeedPriceLevelBookSample` (cargo feature `gui`) show an order
+  book and its price levels. The release archives have them. `PriceLevelBookSample` no longer loses a pending
+  update when the aggregation period is set to zero.
 
 ## v1.2.0
 
