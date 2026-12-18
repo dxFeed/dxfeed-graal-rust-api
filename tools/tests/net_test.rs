@@ -1,11 +1,11 @@
 //! The NetTest tool as a child process; the network is loopback only.
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::{Arc, Mutex, Once, PoisonError, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -93,15 +93,15 @@ impl Tool {
     }
 
     fn start_with_env(args: &[&str], variables: &[(&str, &str)]) -> Tool {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_Tools"))
-            .arg("NetTest")
-            .args(args)
-            .envs(variables.iter().copied())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = spawn(
+            Command::new(env!("CARGO_BIN_EXE_Tools"))
+                .arg("NetTest")
+                .args(args)
+                .envs(variables.iter().copied())
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        );
         let stdout = read_all(child.stdout.take().unwrap());
         let stderr = read_all(child.stderr.take().unwrap());
         Tool { child, stdout, stderr }
@@ -153,9 +153,29 @@ fn run(args: &[&str]) -> Outcome {
     Tool::start(args).finish()
 }
 
+/// Keeps the listening sockets of the test process out of its children. On macOS the standard library makes a socket
+/// and marks it close-on-exec in a second call, and `Command` spawns without closing the other descriptors, so a child
+/// that a parallel test spawns between the two calls inherits the socket: a probe listener of [`free_port`] then goes
+/// on listening in that child after the test closed its copy, and a client of the tool connects to it and receives
+/// nothing. Listeners are made under the read lock and children are spawned under the write lock.
+static SPAWNING: RwLock<()> = RwLock::new(());
+
+/// Makes listening sockets that no child spawned meanwhile inherits.
+fn listening<T>(make: impl FnOnce() -> T) -> T {
+    let _guard = SPAWNING.read().unwrap_or_else(PoisonError::into_inner);
+    make()
+}
+
+/// Spawns a child that inherits no listener that the test is making.
+fn spawn(command: &mut Command) -> Child {
+    let _guard = SPAWNING.write().unwrap_or_else(PoisonError::into_inner);
+    command.spawn().unwrap()
+}
+
 /// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
 /// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the tool;
-/// it is distinct within the test binary.
+/// it is distinct within the test binary. Each address is checked on its own, since macOS lets a socket bind an address
+/// next to a listener of the wildcard address of the other family; a host without IPv6 skips that check.
 fn free_port() -> u16 {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     const FIRST: u32 = 20000;
@@ -163,7 +183,12 @@ fn free_port() -> u16 {
     let offset = std::process::id() % 500 * 20;
     loop {
         let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
-        if TcpListener::bind(("0.0.0.0", port)).is_ok() && TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        let free = listening(|| {
+            TcpListener::bind(("0.0.0.0", port)).is_ok()
+                && TcpListener::bind(("127.0.0.1", port)).is_ok()
+                && !TcpListener::bind(("::", port)).is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
+        });
+        if free {
             return port;
         }
     }
@@ -394,7 +419,7 @@ fn a_taken_server_port_fails_the_consumer_start() {
 /// connector is dual-stack, and on macOS it may share the port with a socket that holds only the IPv4 address.
 fn take_wildcard_port() -> (Vec<TcpListener>, u16) {
     let mut taken = Vec::new();
-    let ipv6_port = match TcpListener::bind("[::]:0") {
+    let ipv6_port = match listening(|| TcpListener::bind("[::]:0")) {
         Ok(listener) => {
             let port = listener.local_addr().unwrap().port();
             taken.push(listener);
@@ -403,7 +428,7 @@ fn take_wildcard_port() -> (Vec<TcpListener>, u16) {
         Err(_) => 0,
     };
     // On Linux the dual-stack IPv6 socket already holds the IPv4 address, so this bind fails there.
-    if let Ok(listener) = TcpListener::bind(("0.0.0.0", ipv6_port)) {
+    if let Ok(listener) = listening(|| TcpListener::bind(("0.0.0.0", ipv6_port))) {
         taken.push(listener);
     }
     let port = taken
@@ -586,9 +611,8 @@ fn sigint_ends_the_run() {
         std::thread::sleep(Duration::from_millis(50));
     }
     std::thread::sleep(Duration::from_secs(3));
-    let killed = Command::new("kill")
-        .args(["-INT", &tool.child.id().to_string()])
-        .status()
+    let killed = spawn(Command::new("kill").args(["-INT", &tool.child.id().to_string()]))
+        .wait()
         .unwrap();
     assert!(killed.success());
     let outcome = tool.finish();
@@ -613,7 +637,7 @@ fn sigint_ends_the_run() {
 #[cfg(unix)]
 fn make_fifo(directory: &TempDir) -> String {
     let path = directory.file("symbols.ipf");
-    let made = Command::new("mkfifo").arg(&path).status().unwrap();
+    let made = spawn(Command::new("mkfifo").arg(&path)).wait().unwrap();
     assert!(made.success(), "mkfifo {path}");
     path
 }
@@ -641,9 +665,8 @@ fn open_fifo_writer(path: &str) -> std::fs::File {
 
 #[cfg(unix)]
 fn send_signal(tool: &Tool, signal: &str) {
-    let sent = Command::new("kill")
-        .args([signal, &tool.child.id().to_string()])
-        .status()
+    let sent = spawn(Command::new("kill").args([signal, &tool.child.id().to_string()]))
+        .wait()
         .unwrap();
     assert!(sent.success(), "kill {signal}");
 }
@@ -719,7 +742,8 @@ fn a_consumer_receives_from_a_publisher_tool_and_exits_with_zero() {
     // The publisher outlives the consumer by far: the consumer's first endpoint may take seconds on a slow runner.
     let publisher = Tool::start(&["p", &address, "-S", "20", "-r", "*/2k", "-s", "1s", "--duration", "10s"]);
     let publisher = publisher.accepting(port);
-    let client = format!("127.0.0.1:{port}");
+    // The connector retries a refused connection after 200 ms instead of its default delay, which outlasts the run.
+    let client = format!("127.0.0.1:{port}[reconnectDelay=200]");
     let consumer = run(&["c", &client, "-S", "20", "-s", "1s", "--duration", "3s"]);
     let publisher = publisher.finish();
     assert_eq!(publisher.code(), Some(0), "{publisher:#?}");

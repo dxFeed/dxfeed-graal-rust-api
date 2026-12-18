@@ -39,6 +39,11 @@
   `dxfeed-graal-sys` leave out the functions that the SDK deprecates; `dxfg_v4_DXEndpoint_getInstanceWithRole` stays
   as a `#[deprecated]` declaration until the next major version. CI checks the bindings, the macro values and the
   feature names against the description of the SDK API (`xtask check-api`).
+* **\[MDAPI-817]\[RUST]** Tests: three loopback tests no longer fail now and then. The NetTest and Diagnose tests
+  spawn their child processes apart from the probe listeners of their free-port check, which on macOS a child could
+  inherit and keep listening; the check also tries the IPv6 wildcard address. The consumer of the NetTest publisher
+  test retries a refused connection after 200 ms, and the test of a connection closed by the publisher waits until
+  the publisher has accepted it.
 
 ## v1.2.0
 
