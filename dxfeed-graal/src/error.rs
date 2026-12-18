@@ -33,6 +33,16 @@ pub enum Error {
     /// The tape writer failed ([`tape`](crate::tape), with the cargo feature `experimental`).
     #[cfg(feature = "experimental")]
     Tape(crate::tape::TapeError),
+    /// The loaded SDK library has another advanced revision than the headers this crate was built for, so its
+    /// experimental functions may not be the ones this crate calls (with the cargo feature `experimental`). The isolate
+    /// does not start, and every call returns this error.
+    #[cfg(feature = "experimental")]
+    LibraryMismatch {
+        /// The version of the loaded library, or `unknown`.
+        version: String,
+        /// The advanced revision of the loaded library.
+        revision: i32,
+    },
 }
 
 impl fmt::Display for Error {
@@ -48,6 +58,14 @@ impl fmt::Display for Error {
             Error::Io(_) => f.write_str("the output failed"),
             #[cfg(feature = "experimental")]
             Error::Tape(e) => e.fmt(f),
+            #[cfg(feature = "experimental")]
+            Error::LibraryMismatch { version, revision } => write!(
+                f,
+                "the SDK library {version} has the advanced revision {revision}, but this build with the feature \
+                 `experimental` needs revision {} of SDK {}: use that library or build without the feature",
+                crate::system::ADVANCED_REVISION,
+                dxfeed_graal_sys::SDK_VERSION
+            ),
         }
     }
 }

@@ -22,8 +22,8 @@ mod future;
 use future::Signal;
 pub use future::{AnyOfFuture, PromiseFuture};
 
-/// What `dxfg_v4_Promise_awaitWithoutException` returns when the wait timed out (`DXFG_PROMISE_AWAIT_TIMED_OUT`).
-const AWAIT_TIMED_OUT: i32 = 1;
+/// What `dxfg_v4_Promise_awaitWithoutException` returns when the wait timed out.
+const AWAIT_TIMED_OUT: i32 = sys::DXFG_PROMISE_AWAIT_TIMED_OUT as i32;
 
 /// The result of a feed request that becomes known later (`Promise`): an event of [`DXFeed::get_last_event_promise`],
 /// or a `Vec` of events of [`DXFeed::get_time_series_promise`] and [`DXFeed::get_indexed_events_promise`].

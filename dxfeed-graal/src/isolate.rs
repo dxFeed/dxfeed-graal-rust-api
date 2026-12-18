@@ -30,7 +30,7 @@ unsafe impl Send for Isolate {}
 unsafe impl Sync for Isolate {}
 
 /// The result of `graal_create_isolate`; a failure is kept and returned on every later call, never retried.
-static ISOLATE: OnceLock<std::result::Result<Isolate, i32>> = OnceLock::new();
+static ISOLATE: OnceLock<Result<Isolate>> = OnceLock::new();
 
 /// The isolate arguments set by [`crate::system::set_isolate_arguments`]; `None` once the isolate creation took them.
 static ARGUMENTS: Mutex<Option<Vec<CString>>> = Mutex::new(Some(Vec::new()));
@@ -175,18 +175,83 @@ fn isolate() -> Result<*mut sys::graal_isolate_t> {
         // strings that live forever; the out-pointers are valid for writes.
         let code = unsafe { sys::graal_create_isolate(params, &mut isolate, &mut thread) };
         if code != 0 {
-            return Err(code);
+            return Err(Error::Graal(code));
         }
         // SAFETY: `on_exit` is a plain function that lives as long as the process.
         unsafe { atexit(on_exit) };
+        // Before `own`: after a failure, the creating thread must not take the fast path of `with_thread`, which
+        // would skip the cached error.
+        #[cfg(feature = "experimental")]
+        check_library(thread)?;
         own(thread);
         load_system_properties(thread);
         Ok(Isolate(isolate))
     });
     match isolate {
         Ok(isolate) => Ok(isolate.0),
-        Err(code) => Err(Error::Graal(*code)),
+        Err(error) => Err(error.clone()),
     }
+}
+
+/// Checks that the loaded library has the advanced revision of the headers, as the SDK asks of a wrapper that calls
+/// experimental functions: a library from `DXFEED_GRAAL_SDK_DIR` or from the loader path may be of another SDK.
+#[cfg(feature = "experimental")]
+fn check_library(thread: Thread) -> Result<()> {
+    let mut revision = 0;
+    // SAFETY: `thread` is the calling thread's isolate thread; the out-pointer is valid for writes.
+    check(thread, unsafe {
+        sys::dxfg_v4_system_get_advanced_revision(thread, &mut revision)
+    })?;
+    check_revision(revision, || library_version(thread))
+}
+
+/// Fails with [`Error::LibraryMismatch`] unless `revision` is the advanced revision of the headers.
+#[cfg(feature = "experimental")]
+fn check_revision(revision: i32, version: impl FnOnce() -> String) -> Result<()> {
+    if revision == expected_revision() {
+        Ok(())
+    } else {
+        Err(Error::LibraryMismatch {
+            version: version(),
+            revision,
+        })
+    }
+}
+
+/// The environment variable that makes a test process expect another advanced revision, as with a library of another
+/// SDK.
+#[cfg(all(test, feature = "experimental"))]
+const EXPECTED_REVISION_VARIABLE: &str = "DXFG_TEST_EXPECTED_ADVANCED_REVISION";
+
+/// The advanced revision that the loaded library must have: that of the headers.
+#[cfg(feature = "experimental")]
+fn expected_revision() -> i32 {
+    #[cfg(test)]
+    {
+        if let Some(revision) = std::env::var(EXPECTED_REVISION_VARIABLE)
+            .ok()
+            .and_then(|value| value.parse().ok())
+        {
+            return revision;
+        }
+    }
+    crate::system::ADVANCED_REVISION
+}
+
+/// The version of the loaded library, or `unknown`.
+#[cfg(feature = "experimental")]
+fn library_version(thread: Thread) -> String {
+    let mut text = ptr::null();
+    // SAFETY: `thread` is the calling thread's isolate thread; the out-pointer is valid for writes.
+    let code = unsafe { sys::dxfg_v4_system_get_version(thread, &mut text) };
+    if check(thread, code).is_err() || text.is_null() {
+        return "unknown".to_owned();
+    }
+    // SAFETY: the SDK wrote a NUL-terminated string that is released right after copying.
+    let version = unsafe { string(text) }.into_owned();
+    // SAFETY: `text` came from the SDK and is released once. A failure is skipped; `check` clears its exception.
+    let _ = check(thread, unsafe { sys::dxfg_v4_String_release(thread, text) });
+    version
 }
 
 /// The prefix of the environment variables that become system properties.
@@ -534,6 +599,59 @@ mod tests {
         assert!(!e.get_class_name().is_empty());
         assert!(!e.get_stack_trace().is_empty());
         set_property("isolate.test.after-failure", "1").unwrap();
+    }
+
+    #[cfg(feature = "experimental")]
+    #[test]
+    fn a_library_of_another_advanced_revision_is_refused() {
+        let expected = crate::system::ADVANCED_REVISION;
+        assert!(check_revision(expected, || unreachable!("the version is read only for the error")).is_ok());
+        let refused = check_revision(expected + 1, || "9.9.9".to_owned());
+        let Err(error @ Error::LibraryMismatch { .. }) = refused else {
+            panic!("expected a library mismatch, got {refused:?}");
+        };
+        let text = error.to_string();
+        assert!(
+            text.contains(&format!("library 9.9.9 has the advanced revision {}", expected + 1)),
+            "{text}"
+        );
+        assert!(
+            text.contains(&format!("needs revision {expected} of SDK {}", sys::SDK_VERSION)),
+            "{text}"
+        );
+    }
+
+    /// Runs itself in a child process that expects another advanced revision, as with a library of another SDK: the
+    /// isolate does not start, and every later call fails the same way, on the creating thread and on another one.
+    #[cfg(feature = "experimental")]
+    #[test]
+    fn a_library_of_another_advanced_revision_fails_every_call() {
+        if std::env::var_os(EXPECTED_REVISION_VARIABLE).is_some() {
+            let mismatch = |result: Result<()>| matches!(result, Err(Error::LibraryMismatch { .. }));
+            assert!(mismatch(with_thread(|_| ())), "the first call");
+            assert!(mismatch(with_thread(|_| ())), "a later call on the creating thread");
+            let other = std::thread::spawn(|| with_thread(|_| ())).join().unwrap();
+            assert!(mismatch(other), "a call on another thread");
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "isolate::tests::a_library_of_another_advanced_revision_fails_every_call",
+                "--exact",
+                "--test-threads=1",
+            ])
+            .env(
+                EXPECTED_REVISION_VARIABLE,
+                (crate::system::ADVANCED_REVISION + 1).to_string(),
+            )
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[cfg(windows)]

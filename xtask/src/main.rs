@@ -1,10 +1,14 @@
 //! Maintainer tasks for the dxFeed Graal Rust API workspace.
 //!
 //! `cargo run -p xtask -- gen-bindings <sdk dir>` regenerates `dxfeed-graal-sys/src/bindings.rs` from the headers of an
-//! unpacked SDK archive. It needs libclang (set `LIBCLANG_PATH` if the right one is not found first).
+//! unpacked SDK archive, without the functions that its `dxfg-api.json` marks deprecated. It needs libclang (set
+//! `LIBCLANG_PATH` if the right one is not found first).
 //!
 //! `cargo run -p xtask -- check-deploy` builds `WriteTapeFileSample` of the samples and checks that it runs outside
 //! cargo from a directory holding only the executable and the deployed SDK library, and fails without the library.
+//!
+//! `cargo run -p xtask -- check-api <sdk dir>` checks the bindings, the SDK versions and the feature names of the
+//! crates against `dxfg-api.json` of an unpacked SDK archive, and that no Rust source names a deprecated SDK function.
 //!
 //! `cargo run -p xtask -- check-experimental` checks that the stable API uses no experimental SDK item outside
 //! `xtask/experimental-allowlist.txt`.
@@ -16,6 +20,7 @@
 //! and with `--sys` that of `dxfeed-graal-sys` and the requirements of it), adds its section to `ReleaseNotes.md` and
 //! updates `Cargo.lock`.
 
+mod api;
 mod experimental;
 mod release;
 
@@ -33,6 +38,7 @@ fn main() -> ExitCode {
             gen_bindings(Path::new(sdk_dir)).map(|path| format!("wrote {}", path.display()))
         }
         [task] if task == "check-deploy" => check_deploy(),
+        [task, sdk_dir] if task == "check-api" => api::check_api(Path::new(sdk_dir)),
         [task] if task == "check-experimental" => experimental::check_experimental(),
         [task] if task == "release-tag" => release::release_tag(),
         [task, tag] if task == "release-notes" => release::release_notes(tag),
@@ -44,6 +50,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: cargo run -p xtask -- gen-bindings <unpacked SDK {SDK_VERSION} dir>");
             eprintln!("       cargo run -p xtask -- check-deploy");
+            eprintln!("       cargo run -p xtask -- check-api <unpacked SDK {SDK_VERSION} dir>");
             eprintln!("       cargo run -p xtask -- check-experimental");
             eprintln!("       cargo run -p xtask -- release-tag");
             eprintln!("       cargo run -p xtask -- release-notes <tag>");
@@ -77,8 +84,16 @@ fn gen_bindings(sdk_dir: &Path) -> Result<PathBuf, String> {
         ));
     }
     let header = header.to_str().ok_or("SDK path is not valid UTF-8")?;
+    let description = sdk_dir.join(api::API_FILE);
+    let description = read_file(&description)?;
+    // A deprecated function stays out, so nothing calls it by mistake; check-api checks that.
+    let deprecated = api::deprecated_functions(&description)?;
 
-    let bindings = bindgen::Builder::default()
+    let builder = bindgen::Builder::default();
+    let builder = deprecated
+        .iter()
+        .fold(builder, |builder, name| builder.blocklist_function(name));
+    let bindings = builder
         .header(header)
         .clang_arg(format!("-I{}", sdk_dir.display()))
         // The one width-dependent SDK type, `__graal_uword`, is `unsigned long long` on 64-bit Windows and maps to
@@ -105,6 +120,10 @@ fn gen_bindings(sdk_dir: &Path) -> Result<PathBuf, String> {
     );
     fs::write(&out, text).map_err(|error| format!("cannot write {}: {error}", out.display()))?;
     Ok(out.canonicalize().unwrap_or(out))
+}
+
+fn read_file(path: &Path) -> Result<String, String> {
+    fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }
 
 fn workspace_root() -> PathBuf {

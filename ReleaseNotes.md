@@ -33,6 +33,12 @@
   unpacked. `DXFEED_GRAAL_SDK_SHA256` must be 64 hex digits and gives a build warning. A cached archive that does not
   match is kept until a download replaces it. `dxfeed-graal` has the default feature `download`; turning the default
   features off builds without the HTTP, TLS and archive crates, with the SDK from `DXFEED_GRAAL_SDK_DIR`.
+* **\[MDAPI-780]\[RUST]** With the cargo feature `experimental`, the isolate checks at start that the loaded SDK
+  library has the advanced revision of the headers; with another one, every call returns the new
+  `Error::LibraryMismatch` instead of calling experimental functions that may differ. The bindings of
+  `dxfeed-graal-sys` leave out the functions that the SDK deprecates; `dxfg_v4_DXEndpoint_getInstanceWithRole` stays
+  as a `#[deprecated]` declaration until the next major version. CI checks the bindings, the macro values and the
+  feature names against the description of the SDK API (`xtask check-api`).
 
 ## v1.2.0
 

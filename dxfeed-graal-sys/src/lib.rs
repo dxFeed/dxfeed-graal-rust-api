@@ -23,3 +23,16 @@ pub const SDK_VERSION: &str = "3.20.0";
 pub const SDK_VARIANT: &str = env!("DXFEED_GRAAL_SYS_SDK_VARIANT");
 
 include!("bindings.rs");
+
+// The SDK deprecates the functions below, so `gen-bindings` leaves them out of the bindings, and `xtask check-api`
+// lets no source but these declarations name them. They stay for compatibility until the next major version.
+unsafe extern "C" {
+    /// Creates a new endpoint with the given role on every call, as `dxfg_v4_DXEndpoint_createWithRole` does: unlike
+    /// its name says, it does not return a singleton.
+    #[deprecated(note = "the SDK deprecates it: use dxfg_v4_DXEndpoint_createWithRole, which does the same")]
+    pub fn dxfg_v4_DXEndpoint_getInstanceWithRole(
+        thread: *mut graal_isolatethread_t,
+        role: dxfg_v4_endpoint_role_t,
+        endpoint: *mut *mut dxfg_v4_endpoint_t,
+    ) -> i32;
+}

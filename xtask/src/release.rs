@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::{LIBRARY, run_sanitized, suppress_error_dialogs, target_dir, workspace_root};
+use crate::{LIBRARY, read_file as read, run_sanitized, suppress_error_dialogs, target_dir, workspace_root};
 
 const PRODUCT: &str = "dxFeedGraalRustApi";
 const NOTES_FILE: &str = "ReleaseNotes.md";
@@ -187,10 +187,6 @@ pub fn bin_names(manifest: &str) -> Vec<String> {
 fn string_value<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let value = line.strip_prefix(key)?.trim_start().strip_prefix('=')?.trim();
     value.strip_prefix('"')?.strip_suffix('"')
-}
-
-fn read(path: &Path) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|error| format!("cannot read {}: {error}", path.display()))
 }
 
 /// `release-tag`: the tag of the workspace version.

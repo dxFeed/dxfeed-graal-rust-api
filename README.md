@@ -190,7 +190,11 @@ The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
 The build fails if the SDK headers differ from those the committed bindings were generated from.
 `system::get_version()` returns the version of the loaded SDK library, `system::is_feature_supported` tells whether it
 has an optional feature (the `system::feature` names), and `system::get_advanced_revision()` the revision of its
-experimental functions, which matches `system::ADVANCED_REVISION` for the library this crate was built for.
+experimental functions, which matches `system::ADVANCED_REVISION` for the library this crate was built for. With
+the cargo feature `experimental`, the isolate does not start with a library of another advanced revision, such as one
+of another SDK release from `DXFEED_GRAAL_SDK_DIR` or the loader path: every call returns `Error::LibraryMismatch`
+with the version and the revision of the library. Without the feature, the crate calls only stable functions, which
+do not depend on the revision.
 The cargo feature `experimental`, off by default, adds the wrappers of the experimental tier of the SDK: the feed
 filters (`feed_filter`), the ready signal of the event queues (`set_ready_signal`) and the event peek of the time
 series transaction models (`with_event_peek`), the connector listener and the connection errors (see
