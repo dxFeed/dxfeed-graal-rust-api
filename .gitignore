@@ -6,3 +6,5 @@ WriteTapeFile.out.txt
 TapeWriter.out.txt
 # Written by ConvertTapeFileSample.
 ConvertTapeFile.out
+# Written by IpfWriteSample.
+profiles.ipf.zip

@@ -22,9 +22,11 @@ ratatui = { version = "0.30.2", optional = true }
 dxfeed-graal-build = { path = "../dxfeed-graal-build" }
 
 [features]
-# The samples of the experimental tier of the SDK (LoginHandlerSample, TapeWriterSample); the release archives have them.
+# The samples of the experimental tier of the SDK (DXFeedFilterSample, LoginHandlerSample, TapeWriterSample); the
+# release archives have them.
 experimental = ["dxfeed-graal/experimental"]
-# The window samples (DXFeedTimeAndSalesSample, DXFeedCandleChartSample); the release archives have them.
+# The window samples (DXFeedTimeAndSalesSample, DXFeedCandleChartSample, DXFeedMarketDepthSample,
+# DXFeedPriceLevelBookSample); the release archives have them.
 gui = ["dep:eframe", "dep:egui_extras", "dep:egui_plot"]
 # The terminal samples (TimeAndSalesConsoleSample, CandleChartConsoleSample); the release archives have them.
 tui = ["dep:ratatui"]
@@ -44,6 +46,12 @@ test = false
 name = "ConnectSample"
 path = "API/ConnectSample/main.rs"
 test = false
+
+[[bin]]
+name = "DXFeedFilterSample"
+path = "API/DXFeedFilterSample/main.rs"
+test = false
+required-features = ["experimental"]
 
 [[bin]]
 name = "LoginHandlerSample"
@@ -140,6 +148,11 @@ path = "IPF/IpfLiveSample/main.rs"
 test = false
 
 [[bin]]
+name = "IpfWriteSample"
+path = "IPF/IpfWriteSample/main.rs"
+test = false
+
+[[bin]]
 name = "OptionChainSample"
 path = "IPF/OptionChainSample/main.rs"
 test = false
@@ -192,6 +205,18 @@ test = false
 [[bin]]
 name = "DXFeedCandleChartSample"
 path = "UI/DXFeedCandleChartSample/main.rs"
+test = false
+required-features = ["gui"]
+
+[[bin]]
+name = "DXFeedMarketDepthSample"
+path = "UI/DXFeedMarketDepthSample/main.rs"
+test = false
+required-features = ["gui"]
+
+[[bin]]
+name = "DXFeedPriceLevelBookSample"
+path = "UI/DXFeedPriceLevelBookSample/main.rs"
 test = false
 required-features = ["gui"]
 

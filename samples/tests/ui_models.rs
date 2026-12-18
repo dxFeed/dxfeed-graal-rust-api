@@ -1,5 +1,7 @@
 //! The trades and candles that the window and terminal samples show, checked without a window or a connection.
 
+#[path = "../UI/common/book_rows.rs"]
+mod book_rows;
 #[path = "../UI/common/candle_list.rs"]
 mod candle_list;
 #[path = "../UI/common/dates.rs"]
@@ -240,4 +242,59 @@ fn an_empty_or_unparsable_from_time_means_from_the_beginning() {
     let from_time = dates::parse_from_time("20260101");
     assert!(from_time > 0);
     assert_eq!(dates::parse_from_time(" 20260101 "), from_time);
+}
+
+#[test]
+fn numbers_have_the_thousands_separated_and_the_decimals_bounded() {
+    use book_rows::format_number;
+
+    assert_eq!(format_number(47_184_000.0, 0, 8), "47,184,000");
+    assert_eq!(format_number(1234.5, 2, 6), "1,234.50");
+    assert_eq!(format_number(0.123_456_789, 0, 8), "0.12345679");
+    assert_eq!(format_number(-1_234_567.25, 0, 2), "-1,234,567.25");
+    assert_eq!(format_number(999.999, 2, 2), "1,000.00");
+    assert_eq!(format_number(100.0, 0, 8), "100");
+    assert_eq!(format_number(-0.000_1, 2, 2), "0.00");
+    assert_eq!(format_number(5.0, 4, 2), "5.00");
+    assert_eq!(format_number(1.0, 0, 20), "1");
+    assert_eq!(format_number(f64::NAN, 2, 6), "");
+    assert_eq!(format_number(f64::INFINITY, 2, 6), "");
+}
+
+#[test]
+fn prices_sizes_and_exchanges_are_formatted_for_the_tables() {
+    use book_rows::{format_exchange, format_price, format_size};
+
+    assert_eq!(format_price(187.5), "187.50");
+    assert_eq!(format_price(0.000_012_5), "0.000013");
+    assert_eq!(format_size(1500.0), "1,500");
+    assert_eq!(format_size(0.25), "0.25");
+    assert_eq!(format_exchange('Q'), "Q");
+    assert_eq!(format_exchange('\0'), "");
+}
+
+#[test]
+fn an_order_row_copies_the_fields_of_the_order() {
+    use book_rows::OrderRow;
+    use dxfeed_graal::event::{Order, OrderSource, Scope, Side};
+
+    let mut order = Order::new("AAPL");
+    order.index = 7;
+    order.set_source(OrderSource::NTV).unwrap();
+    order.set_scope(Scope::Order);
+    order.set_order_side(Side::Buy);
+    order.set_exchange_code('Q').unwrap();
+    order.market_maker = Some("NSDQ".into());
+    order.price = 187.5;
+    order.size = 300.0;
+
+    let row = OrderRow::from_order(&order);
+    assert_eq!(row.exchange_code, 'Q');
+    assert_eq!(row.market_maker, "NSDQ");
+    assert_eq!((row.price, row.size), (187.5, 300.0));
+    assert_eq!(row.scope, Scope::Order.to_string());
+    assert_eq!(row.source, "NTV");
+
+    let rows = OrderRow::from_orders(&[order.clone(), order.clone(), order], 2);
+    assert_eq!(rows.len(), 2);
 }

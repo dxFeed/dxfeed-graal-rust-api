@@ -371,8 +371,13 @@ impl State {
     }
 
     fn reschedule_task_if_needed(&mut self, delay: Duration) {
-        if self.try_cancel_task() && !delay.is_zero() {
-            self.schedule_task_if_needed(delay);
+        if self.try_cancel_task() {
+            if delay.is_zero() {
+                // The pending notification is not lost: without the aggregation it is sent at once.
+                self.notify_listeners();
+            } else {
+                self.schedule_task_if_needed(delay);
+            }
         }
     }
 
