@@ -2,7 +2,8 @@
 //! HTTP.
 //!
 //! A [`HistoryEndpoint`] is built by a [`HistoryEndpointBuilder`] with the address of the service and the credentials:
-//! a user name and a password or an authentication token. Each request blocks until the response is read.
+//! a user name and a password or an authentication token. Each request blocks until the response is read; its async
+//! variant, [`get_time_series_async`](HistoryEndpoint::get_time_series_async), runs it on a thread of its own.
 //!
 //! ```no_run
 //! use dxfeed_graal::TimeFormat;
@@ -24,7 +25,7 @@
 
 use std::ffi::CString;
 use std::fmt;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use dxfeed_graal_sys as sys;
 
@@ -33,6 +34,7 @@ use crate::event::sdk_event::{needs_candle_symbol, take_events};
 use crate::event::{EventKind, TimeSeriesEvent};
 use crate::handle::Handle;
 use crate::isolate::call;
+use crate::request::RequestFuture;
 use crate::symbol::{Symbol, SymbolArena};
 
 /// The compression of the responses of the history service (`HistoryEndpoint.Compression`).
@@ -87,6 +89,11 @@ impl Format {
 /// Requests of one endpoint run one at a time, since the Java endpoint is not thread-safe; build an endpoint per
 /// thread for parallel requests.
 pub struct HistoryEndpoint {
+    /// Shared with the threads of the async requests.
+    inner: Arc<EndpointInner>,
+}
+
+struct EndpointInner {
     handle: Handle<sys::dxfg_v4_history_endpoint_t>,
     /// Held during a request.
     request: Mutex<()>,
@@ -114,14 +121,48 @@ impl HistoryEndpoint {
     ) -> Result<Vec<E>> {
         let mut arena = SymbolArena::new();
         let symbol = arena.symbol(&symbol.into(), needs_candle_symbol(E::TYPE))?;
-        let e = self.handle.as_ptr();
-        let _request = self.request.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = self.inner.handle.as_ptr();
+        let _request = self
+            .inner
+            .request
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: the endpoint and the symbol are live; the SDK only reads the symbol. The out-pointer is valid for
         // writes.
         take_events(|t, out| unsafe {
             sys::dxfg_v4_HistoryEndpoint_getTimeSeries(t, e, E::TYPE.to_sys(), symbol, from_time, to_time, out)
         })
         .map(Option::unwrap_or_default)
+    }
+
+    /// [`get_time_series`](Self::get_time_series) on a thread of its own: the future of its result, which does not
+    /// block the task that awaits it (as `GetTimeSeriesAsync` of the .NET API).
+    ///
+    /// The request runs one at a time with the other requests of the endpoint and keeps the endpoint until it ends, so
+    /// dropping the endpoint meanwhile does not fail it. Dropping the future drops the result, not the request
+    /// ([`RequestFuture`]).
+    ///
+    /// ```no_run
+    /// use dxfeed_graal::Result;
+    /// use dxfeed_graal::event::Candle;
+    /// use dxfeed_graal::history::HistoryEndpoint;
+    ///
+    /// async fn hourly_candles(endpoint: &HistoryEndpoint, from: i64, to: i64) -> Result<Vec<Candle>> {
+    ///     endpoint.get_time_series_async::<Candle>("IBM{=h}", from, to).await
+    /// }
+    /// ```
+    #[doc(alias = "GetTimeSeriesAsync")]
+    pub fn get_time_series_async<E: TimeSeriesEvent + EventKind + Send + 'static>(
+        &self,
+        symbol: impl Into<Symbol>,
+        from_time: i64,
+        to_time: i64,
+    ) -> RequestFuture<Vec<E>> {
+        let endpoint = HistoryEndpoint {
+            inner: self.inner.clone(),
+        };
+        let symbol = symbol.into();
+        RequestFuture::spawn(move || endpoint.get_time_series(symbol, from_time, to_time))
     }
 }
 
@@ -223,8 +264,10 @@ impl HistoryEndpointBuilder {
         // SAFETY: the builder is live and the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_build(t, b, out) })?;
         Ok(HistoryEndpoint {
-            handle,
-            request: Mutex::new(()),
+            inner: Arc::new(EndpointInner {
+                handle,
+                request: Mutex::new(()),
+            }),
         })
     }
 }

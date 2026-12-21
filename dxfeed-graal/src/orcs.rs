@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::ffi::{CString, c_char};
 use std::fmt;
 use std::ptr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -34,6 +35,7 @@ use crate::event::sdk_event::take_events;
 use crate::event::{CandleSymbol, Event, IndexedEventSource, Order, Quote, SysEvents};
 use crate::handle::{Handle, sdk_list};
 use crate::isolate::{self, call};
+use crate::request::RequestFuture;
 use crate::symbol::{Symbol, SymbolArena};
 
 /// A client of the price level service of the Order Reconstruction Service (`PriceLevelService`).
@@ -42,7 +44,16 @@ use crate::symbol::{Symbol, SymbolArena};
 /// answers or fails; while the service is not connected, the request fails after the
 /// `com.devexperts.rmi.RequestSendingTimeout` system property, in milliseconds, a minute by default.
 /// [`close`](Self::close) or dropping the client closes the connection.
+///
+/// The `_async` variants of the requests run them on threads of their own and return futures ([`RequestFuture`]); a
+/// pending async request keeps the connection until it ends, so dropping the client meanwhile does not fail it, while
+/// [`close`](Self::close) does.
 pub struct PriceLevelService {
+    /// Shared with the threads of the async requests; the last owner closes the connection.
+    inner: Arc<ServiceInner>,
+}
+
+struct ServiceInner {
     handle: Handle<sys::dxfg_v4_price_level_service_t>,
     closed: AtomicBool,
 }
@@ -60,8 +71,10 @@ impl PriceLevelService {
         // SAFETY: the address is live and the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_PriceLevelService_new(t, address.as_ptr(), out) })?;
         Ok(PriceLevelService {
-            handle,
-            closed: AtomicBool::new(false),
+            inner: Arc::new(ServiceInner {
+                handle,
+                closed: AtomicBool::new(false),
+            }),
         })
     }
 
@@ -86,7 +99,7 @@ impl PriceLevelService {
         let symbol = arena.symbol(&Symbol::Candle(candle_symbol.clone()), true)?;
         let source = arena.source(order_source);
         let caller = caller.map(|caller| c_string(caller, "the caller")).transpose()?;
-        let s = self.handle.as_ptr();
+        let s = self.inner.handle.as_ptr();
         // SAFETY: the service, the symbol, the source and the caller are live; the out-pointer is valid for writes.
         take_events(|t, out| unsafe {
             match &caller {
@@ -119,7 +132,7 @@ impl PriceLevelService {
         let mut arena = SymbolArena::new();
         let symbol = arena.symbol(&Symbol::Candle(candle_symbol.clone()), true)?;
         let caller = caller.map(|caller| c_string(caller, "the caller")).transpose()?;
-        let s = self.handle.as_ptr();
+        let s = self.inner.handle.as_ptr();
         // SAFETY: the service, the symbol and the caller are live; the out-pointer is valid for writes.
         take_events(|t, out| unsafe {
             match &caller {
@@ -141,14 +154,77 @@ impl PriceLevelService {
     /// The order sources and their symbols that the client may request, as of now (`getAuthOrderSource`).
     #[doc(alias = "getAuthOrderSource")]
     pub fn get_auth_order_source(&self) -> Result<AuthOrderSource> {
-        let s = self.handle.as_ptr();
+        let s = self.inner.handle.as_ptr();
         // SAFETY: the service is live and the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_PriceLevelService_getAuthOrderSource(t, s, out) })?;
         Ok(AuthOrderSource { handle })
     }
 
-    /// Closes the connection to the service; later requests fail (`close`). Closing again does nothing.
+    /// [`get_orders`](Self::get_orders) on a thread of its own: the future of its result.
+    ///
+    /// ```no_run
+    /// use dxfeed_graal::Result;
+    /// use dxfeed_graal::event::{CandleSymbol, Order, OrderSource};
+    /// use dxfeed_graal::orcs::PriceLevelService;
+    ///
+    /// async fn orders(service: &PriceLevelService, from: i64, to: i64) -> Result<Vec<Order>> {
+    ///     let symbol = CandleSymbol::value_of("AAPL{=d,gr=s}")?;
+    ///     service.get_orders_async(&symbol, OrderSource::NTV, from, to, None).await
+    /// }
+    /// ```
+    pub fn get_orders_async(
+        &self,
+        candle_symbol: &CandleSymbol,
+        order_source: IndexedEventSource,
+        from_time: i64,
+        to_time: i64,
+        caller: Option<&str>,
+    ) -> RequestFuture<Vec<Order>> {
+        let service = self.share();
+        let (symbol, caller) = (candle_symbol.clone(), caller.map(str::to_owned));
+        RequestFuture::spawn(move || service.get_orders(&symbol, order_source, from_time, to_time, caller.as_deref()))
+    }
+
+    /// [`get_quotes`](Self::get_quotes) on a thread of its own: the future of its result.
+    pub fn get_quotes_async(
+        &self,
+        candle_symbol: &CandleSymbol,
+        from_time: i64,
+        to_time: i64,
+        caller: Option<&str>,
+    ) -> RequestFuture<Vec<Quote>> {
+        let service = self.share();
+        let (symbol, caller) = (candle_symbol.clone(), caller.map(str::to_owned));
+        RequestFuture::spawn(move || service.get_quotes(&symbol, from_time, to_time, caller.as_deref()))
+    }
+
+    /// [`get_auth_order_source`](Self::get_auth_order_source) on a thread of its own: the future of its result.
+    pub fn get_auth_order_source_async(&self) -> RequestFuture<AuthOrderSource> {
+        let service = self.share();
+        RequestFuture::spawn(move || service.get_auth_order_source())
+    }
+
+    /// Closes the connection to the service; later requests and the pending ones fail (`close`). Closing again does
+    /// nothing.
     pub fn close(&self) -> Result<()> {
+        self.inner.close()
+    }
+
+    /// Whether [`close`](Self::close) was called.
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed.load(Ordering::SeqCst)
+    }
+
+    /// Another owner of the same client, for the thread of an async request.
+    fn share(&self) -> PriceLevelService {
+        PriceLevelService {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+impl ServiceInner {
+    fn close(&self) -> Result<()> {
         if self.closed.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
@@ -156,14 +232,9 @@ impl PriceLevelService {
         // SAFETY: the service is live.
         call(|t| unsafe { sys::dxfg_v4_PriceLevelService_close(t, s) })
     }
-
-    /// Whether [`close`](Self::close) was called.
-    pub fn is_closed(&self) -> bool {
-        self.closed.load(Ordering::SeqCst)
-    }
 }
 
-impl Drop for PriceLevelService {
+impl Drop for ServiceInner {
     fn drop(&mut self) {
         if isolate::exiting() {
             // No SDK calls from destructors while the process exits.

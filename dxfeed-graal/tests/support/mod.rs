@@ -957,3 +957,36 @@ pub fn is_time(text: &str) -> bool {
 pub fn is_time_without_millis(text: &str) -> bool {
     text.split_once('-').is_some_and(|(d, t)| digits(d, 8) && digits(t, 6))
 }
+
+/// A loopback HTTP server that answers the next requests, one per connection, with `bodies` in turn. Returns its
+/// address, `http://127.0.0.1:<port>`, and the thread that gives the heads of the requests.
+pub fn serve_http(bodies: Vec<Vec<u8>>) -> (String, thread::JoinHandle<Vec<String>>) {
+    use std::io::Write;
+
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://127.0.0.1:{}", server.local_addr().unwrap().port());
+    let serve = thread::spawn(move || {
+        bodies
+            .into_iter()
+            .map(|body| {
+                let (mut stream, _) = server.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") {
+                    stream.read_exact(&mut byte).unwrap();
+                    head.push(byte[0]);
+                }
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/octet-stream\r\n\
+                     Connection: close\r\n\r\n",
+                    body.len()
+                );
+                stream.write_all(answer.as_bytes()).unwrap();
+                stream.write_all(&body).unwrap();
+                String::from_utf8(head).unwrap()
+            })
+            .collect()
+    });
+    (address, serve)
+}

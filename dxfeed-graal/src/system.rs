@@ -297,9 +297,10 @@ pub fn is_feature_supported(name: &str) -> Result<bool> {
 
 /// Shuts the SDK down (`dxfg_v4_system_shutdown`): stops the calls of all listeners, waiting for the running ones,
 /// then closes all endpoints and waits for their termination. It also closes all event queues, also those created
-/// later, which ends their polls, and makes the pending futures of promises ready with [`Error::ShutDown`], also those
-/// created later; the promises themselves stay pending. The [event streams](crate::EventStream) end after their
-/// buffered events. It cannot be undone.
+/// later, which ends their polls, and makes the pending futures of promises and of async network requests
+/// ([`RequestFuture`](crate::RequestFuture)) ready with [`Error::ShutDown`], also those created later; the promises
+/// themselves stay pending, and the pending requests run on (later ones are not sent). The
+/// [event streams](crate::EventStream) end after their buffered events. It cannot be undone.
 ///
 /// It is an advanced function with no counterpart in the other dxFeed APIs, for an orderly stop of everything at once.
 /// An application usually closes its endpoints with
