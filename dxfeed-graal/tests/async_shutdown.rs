@@ -4,13 +4,15 @@
 mod support;
 
 use std::future::IntoFuture;
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use dxfeed_graal::event::{Order, OrderSource, Quote, Side};
+use dxfeed_graal::event::{Order, OrderSource, Quote, Side, TimeAndSale};
 use dxfeed_graal::event_queue::SharedEventQueue;
+use dxfeed_graal::history::HistoryEndpoint;
 use dxfeed_graal::model::{IndexedTxModel, MarketDepthModel};
 use dxfeed_graal::{Error, ErrorManager, EventStream, Promise, Promises, StreamOptions, system};
 use support::{CountingWaker, Hub, block_on_with, is_child, poll_with, quote, quote_with_bid, run_child};
@@ -179,4 +181,54 @@ fn child_shutdown_ends_pending_futures() {
         let result = block_on_with(future, &CountingWaker::new(), Duration::from_secs(10));
         assert!(matches!(result, Some(Err(Error::ShutDown))), "{result:?}");
     }
+}
+
+#[test]
+fn shutdown_ends_pending_requests() {
+    run_child("child_shutdown_ends_pending_requests");
+}
+
+#[test]
+#[ignore = "run by shutdown_ends_pending_requests"]
+fn child_shutdown_ends_pending_requests() {
+    if !is_child() {
+        return;
+    }
+    // A server that takes connections into its backlog and never answers them.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = HistoryEndpoint::new_builder()
+        .with_address(format!("http://{}/candledata", server.local_addr().unwrap()))
+        .build()
+        .unwrap();
+    // The server of a request made after shutdown, which must not connect.
+    let idle = TcpListener::bind("127.0.0.1:0").unwrap();
+    idle.set_nonblocking(true).unwrap();
+    let late_endpoint = HistoryEndpoint::new_builder()
+        .with_address(format!("http://{}/candledata", idle.local_addr().unwrap()))
+        .build()
+        .unwrap();
+    let waker = CountingWaker::new();
+    let mut held = endpoint.get_time_series_async::<TimeAndSale>("IBM", 0, 1);
+    assert!(poll_with(&mut held, &waker).is_pending());
+
+    system::shutdown().unwrap();
+
+    assert_eq!(waker.total(), 1);
+    assert!(held.is_done());
+    assert!(matches!(
+        poll_with(&mut held, &waker),
+        Poll::Ready(Err(Error::ShutDown))
+    ));
+    // A request made after shutdown is ready at once and sends nothing.
+    let mut late = late_endpoint.get_time_series_async::<TimeAndSale>("IBM", 0, 1);
+    assert!(matches!(
+        poll_with(&mut late, &waker),
+        Poll::Ready(Err(Error::ShutDown))
+    ));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(
+        idle.accept().map(|_| ()).map_err(|e| e.kind()),
+        Err(std::io::ErrorKind::WouldBlock)
+    );
+    drop(server);
 }

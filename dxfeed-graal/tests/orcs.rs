@@ -2,12 +2,15 @@
 //! network needed. An `AuthOrderSource` created here reads back its entries; reading one from a live service is not
 //! tested here.
 
+mod support;
+
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::{CandleSymbol, Order, OrderSource, Side};
 use dxfeed_graal::orcs::{AuthOrderSource, PriceLevelChecker, PriceLevelService};
 use dxfeed_graal::{Error, Result, system};
+use support::block_on;
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -82,6 +85,29 @@ fn an_unreachable_service_reports_errors() {
     service.close().unwrap();
     assert!(service.is_closed());
     assert!(service.get_quotes(&symbol, 0, 1, None).is_err());
+}
+
+#[test]
+fn async_requests_report_the_errors_of_their_threads() {
+    system::set_property("com.devexperts.rmi.RequestSendingTimeout", "1000").unwrap();
+    let service = PriceLevelService::new("127.0.0.1:1").unwrap();
+    let symbol = CandleSymbol::value_of("AAPL{=d,gr=s}").unwrap();
+    let orders = service.get_orders_async(&symbol, OrderSource::NTV, 0, 1, Some("test"));
+    let quotes = service.get_quotes_async(&symbol, 0, 1, None);
+    let sources = service.get_auth_order_source_async();
+    // The requests keep the client: dropping it meanwhile does not close the connection under them.
+    drop(service);
+    assert_rmi_error(block_on(orders));
+    assert_rmi_error(block_on(quotes));
+    assert_rmi_error(block_on(sources));
+
+    let service = PriceLevelService::new("127.0.0.1:1").unwrap();
+    assert!(matches!(
+        block_on(service.get_quotes_async(&symbol, 0, 1, Some("te\0st"))),
+        Err(Error::InvalidArgument(_))
+    ));
+    service.close().unwrap();
+    assert!(block_on(service.get_orders_async(&symbol, OrderSource::NTV, 0, 1, None)).is_err());
 }
 
 /// Asserts that a request failed in the RMI layer, not on its arguments.

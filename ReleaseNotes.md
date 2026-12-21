@@ -50,6 +50,13 @@
   `DXFeedMarketDepthSample` (`OrderBookModel`) and `DXFeedPriceLevelBookSample` (cargo feature `gui`) show an order
   book and its price levels. The release archives have them. `PriceLevelBookSample` no longer loses a pending
   update when the aggregation period is set to zero.
+* **\[MDAPI-782]\[RUST]** Async variants of the blocking network requests: `HistoryEndpoint::get_time_series_async`
+  (as `GetTimeSeriesAsync` of the .NET API), `PriceLevelService::get_orders_async`, `get_quotes_async` and
+  `get_auth_order_source_async`, and `InstrumentProfileReader::read_from_file_async` with its `_with_credentials` and
+  `_with_token` forms. Each runs its request on a thread of its own and returns a `RequestFuture`, which works on any
+  executor; dropping the future drops the result, not the request, and `system::shutdown` makes a pending one ready
+  with `Error::ShutDown`. A request keeps its endpoint, client or reader until it ends, so dropping that meanwhile
+  does not fail it.
 * **\[MDAPI-817]\[RUST]** Tests: three loopback tests no longer fail now and then. The NetTest and Diagnose tests
   spawn their child processes apart from the probe listeners of their free-port check, which on macOS a child could
   inherit and keep listening; the check also tries the IPv6 wildcard address. The consumer of the NetTest publisher

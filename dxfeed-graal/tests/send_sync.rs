@@ -8,7 +8,8 @@ use dxfeed_graal::schedule::{Day, Schedule, Session};
 use dxfeed_graal::{
     AuthToken, DXEndpoint, DXEndpointBuilder, DXFeed, DXFeedSubscription, DXFeedTimeSeriesSubscription, DXPublisher,
     Error, ErrorInfo, Event, EventStream, Executor, JavaException, ManualExecutor, MessageConnector,
-    ObservableSubscription, Promise, StreamOptions, Symbol, TaggedEventStream, TimeFormat, TimePeriod, TimeZone,
+    ObservableSubscription, Promise, RequestFuture, StreamOptions, Symbol, TaggedEventStream, TimeFormat, TimePeriod,
+    TimeZone,
 };
 
 fn send_sync<T: Send + Sync>() {}
@@ -26,6 +27,7 @@ fn the_handles_are_send_and_sync() {
     send_sync::<DXFeedTimeSeriesSubscription<Candle>>();
     send_sync::<ObservableSubscription>();
     send_sync::<Promise<Vec<TimeAndSale>>>();
+    send_sync::<RequestFuture<Vec<TimeAndSale>>>();
     send_sync::<Executor>();
     send_sync::<ManualExecutor>();
     send_sync::<MessageConnector>();

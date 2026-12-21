@@ -2,6 +2,7 @@
 
 use std::ffi::CString;
 use std::ptr;
+use std::sync::Arc;
 
 use dxfeed_graal_sys as sys;
 
@@ -12,6 +13,7 @@ use crate::ipf::profile::take_string;
 use crate::ipf::profile_handle::take_handles;
 use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::call;
+use crate::request::RequestFuture;
 
 /// Reads instrument profiles in the Instrument Profile Format from files and URLs (`InstrumentProfileReader`).
 ///
@@ -24,8 +26,11 @@ use crate::isolate::call;
 /// Each read copies the profiles into [`InstrumentProfile`] values; its `_as_handles` variant keeps them in the SDK
 /// and gives [`InstrumentProfileHandle`]s, which is several times faster on large files.
 ///
+/// The reads of an address that copy the profiles have `_async` variants, which read on a thread of their own and
+/// return futures ([`RequestFuture`]); a pending async read keeps the reader until it ends.
+///
 /// As in Java, a reader keeps the last modification time and the completeness of its last read: reads on several
-/// threads at once report those of either, so give each thread a reader of its own.
+/// threads at once report those of either, so give each thread a reader of its own, and each async read too.
 ///
 /// ```no_run
 /// use dxfeed_graal::ipf::InstrumentProfileReader;
@@ -37,7 +42,8 @@ use crate::isolate::call;
 /// # Ok::<(), dxfeed_graal::Error>(())
 /// ```
 pub struct InstrumentProfileReader {
-    handle: Handle<sys::dxfg_v4_instrument_profile_reader_t>,
+    /// Shared with the threads of the async reads.
+    handle: Arc<Handle<sys::dxfg_v4_instrument_profile_reader_t>>,
 }
 
 impl InstrumentProfileReader {
@@ -45,7 +51,9 @@ impl InstrumentProfileReader {
     pub fn new() -> Result<Self> {
         // SAFETY: the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_InstrumentProfileReader_new(t, out) })?;
-        Ok(InstrumentProfileReader { handle })
+        Ok(InstrumentProfileReader {
+            handle: Arc::new(handle),
+        })
     }
 
     /// The URL that an address stands for: `<host>:<port>` gives `http://<host>:<port>/ipf/all.ipf.gz`, file paths
@@ -136,6 +144,45 @@ impl InstrumentProfileReader {
         })
     }
 
+    /// [`read_from_file`](Self::read_from_file) on a thread of its own: the future of its result.
+    ///
+    /// ```no_run
+    /// use dxfeed_graal::Result;
+    /// use dxfeed_graal::ipf::{InstrumentProfile, InstrumentProfileReader};
+    ///
+    /// async fn profiles(address: &str) -> Result<Vec<InstrumentProfile>> {
+    ///     InstrumentProfileReader::new()?.read_from_file_async(address).await
+    /// }
+    /// ```
+    pub fn read_from_file_async(&self, address: &str) -> RequestFuture<Vec<InstrumentProfile>> {
+        let (reader, address) = (self.share(), address.to_owned());
+        RequestFuture::spawn(move || reader.read_from_file(&address))
+    }
+
+    /// [`read_from_file_with_credentials`](Self::read_from_file_with_credentials) on a thread of its own: the future
+    /// of its result.
+    pub fn read_from_file_with_credentials_async(
+        &self,
+        address: &str,
+        user: &str,
+        password: &str,
+    ) -> RequestFuture<Vec<InstrumentProfile>> {
+        let reader = self.share();
+        let (address, user, password) = (address.to_owned(), user.to_owned(), password.to_owned());
+        RequestFuture::spawn(move || reader.read_from_file_with_credentials(&address, &user, &password))
+    }
+
+    /// [`read_from_file_with_token`](Self::read_from_file_with_token) on a thread of its own: the future of its
+    /// result.
+    pub fn read_from_file_with_token_async(
+        &self,
+        address: &str,
+        token: &AuthToken,
+    ) -> RequestFuture<Vec<InstrumentProfile>> {
+        let (reader, address, token) = (self.share(), address.to_owned(), token.clone());
+        RequestFuture::spawn(move || reader.read_from_file_with_token(&address, &token))
+    }
+
     /// Reads the profiles from data in memory, as a file at `address` would give them: zip and gzip data is
     /// unpacked; `address` only names the data in the warning about incomplete data (`read(InputStream, String)`).
     ///
@@ -223,6 +270,13 @@ impl InstrumentProfileReader {
                 sys::dxfg_v4_InstrumentProfileReader_readWithAddressAsHandles(t, r, stream, address.as_ptr(), out)
             }
         })
+    }
+
+    /// Another owner of the same reader, for the thread of an async read.
+    fn share(&self) -> InstrumentProfileReader {
+        InstrumentProfileReader {
+            handle: self.handle.clone(),
+        }
     }
 
     fn read(

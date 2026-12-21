@@ -1,5 +1,7 @@
 //! Instrument profiles: reading a file, fields by name, the collector and a connection to a file; no network needed.
 
+mod support;
+
 use std::cmp::Ordering;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -13,6 +15,7 @@ use dxfeed_graal::ipf::live::{ConnectionState, Generation, InstrumentProfileColl
 use dxfeed_graal::ipf::{InstrumentProfile, InstrumentProfileField, InstrumentProfileType};
 use dxfeed_graal::ipf::{InstrumentProfileReader, InstrumentProfileWriter};
 use dxfeed_graal::{AuthToken, Error, Executor, ManualExecutor};
+use support::{block_on, serve_http};
 
 fn fixture() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -237,6 +240,35 @@ fn the_reader_sends_the_token() {
             "{request}"
         );
     }
+}
+
+#[test]
+fn async_reads_read_over_http() {
+    let body = std::fs::read(data("profiles.ipf")).unwrap();
+    let (address, serve) = serve_http(vec![body.clone(), body.clone(), body]);
+    let address = format!("{address}/profiles.ipf");
+    let reader = InstrumentProfileReader::new().unwrap();
+    assert_eq!(block_on(reader.read_from_file_async(&address)).unwrap(), expected());
+    let read = reader.read_from_file_with_credentials_async(&address, "user", "pass");
+    assert_eq!(block_on(read).unwrap(), expected());
+    let token = AuthToken::create_bearer_token("secret-token").unwrap();
+    // The read keeps the reader: dropping it before the future is awaited does not fail the read.
+    let read = reader.read_from_file_with_token_async(&address, &token);
+    drop(reader);
+    assert_eq!(block_on(read).unwrap(), expected());
+    let heads = serve.join().unwrap();
+    let basic = AuthToken::create_basic_token("user", "pass").unwrap();
+    for (head, token) in heads[1..].iter().zip([&basic, &token]) {
+        let header = format!("authorization: {}\r\n", token.get_http_authorization());
+        assert!(
+            head.to_ascii_lowercase().contains(&header.to_ascii_lowercase()),
+            "{head}"
+        );
+    }
+
+    let reader = InstrumentProfileReader::new().unwrap();
+    let missing = data("no-such-file.ipf");
+    assert!(block_on(reader.read_from_file_async(missing.to_str().unwrap())).is_err());
 }
 
 #[test]

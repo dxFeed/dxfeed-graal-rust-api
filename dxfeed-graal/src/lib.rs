@@ -135,6 +135,12 @@
 //! leaves a pending request pending, and [`system::shutdown`] makes pending futures ready with [`Error::ShutDown`]. A
 //! worker thread of the runtime that polls a future is attached to the isolate, as any thread that calls the SDK is.
 //!
+//! The requests that block a thread for a network round trip have `_async` variants that run them on threads of
+//! their own and return a [`RequestFuture`]: [`get_time_series_async`](history::HistoryEndpoint::get_time_series_async)
+//! of the history service, the requests of [`PriceLevelService`](orcs::PriceLevelService) and the reads of
+//! [`InstrumentProfileReader`](ipf::InstrumentProfileReader) from an address. Dropping such a future drops the result,
+//! not the request, which the SDK cannot interrupt.
+//!
 //! A subscription turns into an [`EventStream`] of owned events with
 //! [`into_stream`](DXFeedSubscription::into_stream), before its symbols are added:
 //!
@@ -244,6 +250,7 @@ mod promise;
 mod publisher;
 pub mod qds;
 pub mod redact;
+pub(crate) mod request;
 pub mod schedule;
 mod stream;
 mod subscription;
@@ -275,6 +282,7 @@ pub use login_handler::{LoginHandler, LoginRequest};
 pub use observable::{Observable, ObservableSubscription, ObservableSubscriptionChangeListener};
 pub use promise::{AnyOf, AnyOfFuture, Promise, PromiseFuture, PromiseResult, Promises};
 pub use publisher::DXPublisher;
+pub use request::RequestFuture;
 pub use stream::{EventStream, StreamOptions, TaggedEventStream};
 pub use subscription::{DXFeedSubscription, DXFeedTimeSeriesSubscription, ListenerId};
 pub use subscription_controller::SubscriptionController;

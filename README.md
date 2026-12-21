@@ -626,6 +626,23 @@ let quote = feed.get_last_event_promise::<Quote>("AAPL")?.await?;
   until it is cancelled.
 - `system::shutdown()` makes the pending futures ready with `Error::ShutDown`.
 
+The requests that block a thread for a network round trip have `_async` variants, which run the request on a thread
+of its own and return a `RequestFuture`: `HistoryEndpoint::get_time_series_async`, the `get_orders_async`,
+`get_quotes_async` and `get_auth_order_source_async` of `PriceLevelService`, and the `read_from_file_async` reads of
+`InstrumentProfileReader` (also `_with_credentials` and `_with_token`).
+
+```rust
+let candles = endpoint.get_time_series_async::<Candle>("IBM{=h}", from, to).await?;
+```
+
+- The SDK cannot interrupt such a request: dropping the future drops the result while the thread finishes the
+  request, so a timeout is a timer of the runtime that drops the future. Each request holds its thread until the SDK
+  returns, so retries against a server that does not answer add threads.
+- A request keeps its endpoint, client or reader until it ends: dropping that meanwhile does not fail it, while
+  `PriceLevelService::close` does. The requests of one `HistoryEndpoint` run one at a time.
+- `system::shutdown()` makes a pending `RequestFuture` ready with `Error::ShutDown`; a request made later is ready
+  with it at once and is not sent.
+
 A subscription turns into an `EventStream` of owned events, which owns the subscription. Make the stream before adding
 symbols: the SDK refuses a listener of a subscription that has symbols.
 
@@ -1154,11 +1171,12 @@ the types.
   `when_done_async` and `complete`, `Promises::all_of` and `Promises::any_of`; promises created in Rust with
   `Promise::new` and `Promise::failed`, failed with `complete_exceptionally` and a `JavaExceptionClass`
 - [x] Async: `Promise` and `AnyOf` are awaited with `.await` on any executor (`IntoFuture`), with `cancel()` on the
-  future and `Error::ShutDown` on `system::shutdown()`; subscriptions turn into streams of owned events
-  (`EventStream`, `futures_core::Stream` with the feature `stream`) with a bounded buffer that drops the oldest events,
-  or over the event queue of the subscription, with the conflation of the SDK while the consumer lags; a
-  `SharedEventQueue` turns into a stream of events with tags (`TaggedEventStream`); the transactional models, the
-  market depth model and the order book model stream whole transactions and books (`ModelStream`)
+  future and `Error::ShutDown` on `system::shutdown()`; the blocking network requests of the history service, the price
+  level service and the instrument profile reader have `_async` variants (`RequestFuture`); subscriptions turn into
+  streams of owned events (`EventStream`, `futures_core::Stream` with the feature `stream`) with a bounded buffer that
+  drops the oldest events, or over the event queue of the subscription, with the conflation of the SDK while the
+  consumer lags; a `SharedEventQueue` turns into a stream of events with tags (`TaggedEventStream`); the transactional
+  models, the market depth model and the order book model stream whole transactions and books (`ModelStream`)
 - [x] Event queues: the events of subscriptions polled on a thread of the application (`EventQueue`), and a
   `SharedEventQueue` with tags whose executor runs the models, the collector and the promise handlers in the polls
 - [x] Transactional models of indexed and time-series events: `IndexedTxModel`, `TimeSeriesTxModel`,
