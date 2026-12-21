@@ -54,9 +54,13 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
+      # The whole history: the tag commit is checked against main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup
 
+      # A release is made only from main: a tag on a commit that main does not have stops the release here.
       - name: Tag
         id: tag
         env:
@@ -65,6 +69,10 @@ jobs:
         run: |
           if [ "$REF_TYPE" = tag ]; then
             tag="$REF_NAME"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::$tag is not on main: release from a commit of main"
+              exit 1
+            fi
           else
             tag="$(cargo run -q --locked -p xtask -- release-tag)"
           fi
@@ -192,27 +200,54 @@ jobs:
           prerelease: ${{ contains(needs.notes.outputs.tag, '-') }}
           make_latest: ${{ !contains(needs.notes.outputs.tag, '-') }}
 
-  # The crates of the API on crates.io, after the GitHub release. The crates-io environment holds the token
-  # (CARGO_REGISTRY_TOKEN) and lets only v* tags in. A published version is final, so a draft tag publishes nothing; a
-  # version already on crates.io is skipped, so a failed run can be re-run.
-  crates:
-    name: crates.io
+  # The crates packed and built from their packages, as crates.io gets them, before they are published. A job apart,
+  # with no OIDC token and outside the crates-io environment: the build scripts of the dependencies run here, so none of
+  # them can obtain a crates.io token.
+  crate-packages:
+    name: crate packages
     needs: [ notes, publish ]
     if: github.event_name == 'push' && github.ref_type == 'tag' && !contains(needs.notes.outputs.tag, 'draft')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup
+      - name: Packages
+        run: cargo package --locked -p dxfeed-graal-sys -p dxfeed-graal-build -p dxfeed-graal
+
+  # The crates of the API on crates.io, after the GitHub release, through trusted publishing: crates.io trusts this
+  # workflow in the crates-io environment, which lets only v* tags in, and gives it a token for 30 minutes in exchange
+  # for the OIDC token of the job; no long-lived token is stored. Nothing is built in this job, so no build script
+  # runs next to the token. A published version is final, so a draft tag publishes nothing; a version already on
+  # crates.io is skipped, so a failed run can be re-run.
+  crates:
+    name: crates.io
+    needs: [ notes, crate-packages ]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !contains(needs.notes.outputs.tag, 'draft')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
 
-      # One by one in the order of their dependencies; each is built from its package before it is uploaded.
+      # The action revokes the token when the job ends.
+      - name: crates.io token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+
+      # One by one in the order of their dependencies, without a build (the crate-packages job built them).
       - name: Publish
         env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
         run: |
           for crate in dxfeed-graal-sys dxfeed-graal-build dxfeed-graal; do
-            if output="$(cargo publish --locked -p "$crate" 2>&1)"; then
+            if output="$(cargo publish --locked --no-verify -p "$crate" 2>&1)"; then
               echo "$output"
             elif grep -qE 'already (exists|uploaded)' <<< "$output"; then
               echo "$crate: this version is already on crates.io"
