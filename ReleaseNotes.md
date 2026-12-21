@@ -22,6 +22,10 @@
   module `redact` masks other texts the same way; the Tools use it. `AuthToken` displays its scheme only, as
   `Basic ****`, unlike Java's `toString` and as the .NET API does; its getters give the value. `LoginHandlerSample`
   takes its token from the environment variable `AUTH_TOKEN`. See Secrets in Texts in the README.
+* **\[MDAPI-777]\[RUST]** CI: the crates go to crates.io through trusted publishing, with a token that lives 30
+  minutes and appears only in a job that builds nothing; the crates are packed and built in a job before it, which
+  cannot obtain a token. No crates.io token is stored. A release tag must be on a commit of `main`. `cargo deny` also
+  checks the RustSec advisories, wildcard versions and the sources of the crates.
 * **\[MDAPI-778]\[RUST]** The repository has a security policy (`SECURITY.md`: private reports through GitHub),
   Dependabot updates of the actions and the cargo dependencies, and `CODEOWNERS`. Each Tools and Samples archive of a
   release has a build provenance attestation (`gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api`).

@@ -71,7 +71,8 @@ the archives of every platform and publishes nothing. Merge it when both workflo
 
 ## Release
 
-Tag the merge commit on `main` and push the tag:
+Tag the merge commit on `main` and push the tag (the release workflow stops at once on a tag of a commit that `main`
+does not have; the check is in the workflow of the tagged commit, so it catches a mistake, not a changed workflow):
 
 ```bash
 git switch main
@@ -90,7 +91,7 @@ git push origin vX.Y.Z
 ```
 
 Follow the run on the Actions page. If a job fails for a reason outside the code (a runner, the network), re-run the
-failed jobs; the publish job runs once all the archives are built, and the `crates.io` job right after it (see
+failed jobs; the publish job runs once all the archives are built, and the crate jobs right after it (see
 [Crates](#crates)). If a job fails before the crates are published and the code has to change, delete the release and
 the tag (`git push origin :refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`), fix it in a pull request and tag again; once a
 crate is on crates.io, its version is final, so fix it in the next version. A draft tag (below) tries the whole
@@ -132,21 +133,25 @@ cargo run -p xtask -- package vX.Y.Z dist
 `publish = false`. CI packs the three crates and builds them from the packages on every pull request
 (`cargo package`), so a release commit is known to package.
 
-After the GitHub release, the `crates.io` job of the release workflow publishes them, in the order of their
-dependencies (`dxfeed-graal-sys`, `dxfeed-graal-build`, `dxfeed-graal`). It runs in the `crates-io` environment
-(Settings, Environments), which:
+After the GitHub release, the `crate packages` job of the release workflow packs and builds them, and then the
+`crates.io` job publishes them, without a build, in the order of their dependencies (`dxfeed-graal-sys`,
+`dxfeed-graal-build`, `dxfeed-graal`). The build runs in a job of its own, with no OIDC token, so that no build script
+of a dependency can obtain a crates.io token. The `crates.io` job publishes through
+[trusted publishing](https://crates.io/docs/trusted-publishing): no token is stored anywhere. Each of the three
+crates has a trusted publisher on crates.io (the crate, Settings, Trusted Publishing): the repository
+`dxFeed/dxfeed-graal-rust-api`, the workflow `release.yml` and the environment `crates-io`. The job exchanges its
+OIDC token for a crates.io token that lives 30 minutes and is revoked when the job ends. A new crate needs its first
+version published by hand (below) before it can have a trusted publisher.
 
-- holds the crates.io API token as the secret `CARGO_REGISTRY_TOKEN`: the scopes `publish-new` (until the crates
-  exist) and `publish-update`, limited to `dxfeed-graal*`, with an expiry; renew it there when it expires;
-- lets only the tags `v*` in.
-
-The environment has no required reviewer: the job publishes as soon as the GitHub release is out.
+The `crates-io` environment (Settings, Environments) lets only the tags `v*` in and has no required reviewer: the
+job publishes as soon as the GitHub release is out.
 
 A draft tag publishes nothing on crates.io. A version that is already there is skipped, so a run that failed halfway
-(the network, an expired token) can be re-run after the cause is fixed.
+(the network, crates.io) can be re-run after the cause is fixed.
 
 By hand, with a token of the owner, from the clean tag and Cargo 1.90 or newer (`--workspace` publishes in the same
-order and skips the crates with `publish = false`):
+order and skips the crates with `publish = false`); a crate that requires trusted publishing (its Settings) refuses a
+token until the owner turns that off:
 
 ```bash
 git switch --detach vX.Y.Z

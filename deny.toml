@@ -1,9 +1,31 @@
-# The licence guard of the dependencies: `cargo deny check licenses`, run by the lint job of CI. Every crate the
-# workspace builds, with all its features on every target, is under one of the permissive licences below; the
-# exceptions are the crates of this workspace and the root certificates the release tooling of xtask uses.
+# The guard of the dependencies: `cargo deny check`, run by the lint job of CI. It looks at every crate the workspace
+# builds, with all its features on every target.
 
 [graph]
 all-features = true
+
+# The RustSec advisories: a crate with a vulnerability, an unsound crate or a yanked version fails the check, and so
+# does an unmaintained crate that the workspace uses directly. An advisory that does not apply goes to `ignore` with
+# its id and the reason.
+[advisories]
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+# No version requirement `*`, except the path dependencies between the crates of the workspace that are not
+# published. Several versions of one crate are allowed: the window samples bring them.
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+# Crates only from crates.io, never from a git repository or another registry.
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+
+# Every crate is under one of the permissive licences below; the exceptions are the crates of this workspace and the
+# root certificates the release tooling of xtask uses.
 
 [licenses]
 version = 2
