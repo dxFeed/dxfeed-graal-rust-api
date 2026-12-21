@@ -25,7 +25,9 @@
 * **\[MDAPI-777]\[RUST]** CI: the crates go to crates.io through trusted publishing, with a token that lives 30
   minutes and appears only in a job that builds nothing; the crates are packed and built in a job before it, which
   cannot obtain a token. No crates.io token is stored. A release tag must be on a commit of `main`. `cargo deny` also
-  checks the RustSec advisories, wildcard versions and the sources of the crates.
+  checks the RustSec advisories, wildcard versions and the sources of the crates; for them the lockfile takes
+  `serde_json` 1.0.157 (RUSTSEC-2026-0649, -0650, -0659, in the tests and xtask only) and drops the yanked `serde_core`
+  1.0.229 and `owned_ttf_parser` 0.25.1 (with `ab_glyph` 0.2.33).
 * **\[MDAPI-778]\[RUST]** The repository has a security policy (`SECURITY.md`: private reports through GitHub),
   Dependabot updates of the actions and the cargo dependencies, and `CODEOWNERS`. Each Tools and Samples archive of a
   release has a build provenance attestation (`gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api`).
