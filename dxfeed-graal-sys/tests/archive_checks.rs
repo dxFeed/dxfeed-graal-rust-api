@@ -7,8 +7,12 @@ use checks::{Budget, MAX_ENTRIES, MAX_UNPACKED_BYTES, check_entry_count, expecte
 
 const PINNED: &str = "3b91aaa3f4067c4aabb3f7f2fe8123ded43bf67c10d6364226acbcd7b713fba9";
 
-// A release archive has about 120 entries and unpacks to about 70 MB; the limits leave ten times as much.
-const _: () = assert!(MAX_ENTRIES >= 10 * 120 && MAX_UNPACKED_BYTES >= 10 * 70 * 1000 * 1000);
+/// A release archive has about 120 entries and unpacks to about 70 MB; the limits leave ten times as much. The check is
+/// in a test function, since Rust 1.88 does not count a use in a `const _` item and warns that the limits are unused.
+#[test]
+fn the_limits_leave_ten_times_a_release_archive() {
+    const { assert!(MAX_ENTRIES >= 10 * 120 && MAX_UNPACKED_BYTES >= 10 * 70 * 1000 * 1000) }
+}
 
 #[test]
 fn the_pinned_digest_holds_unless_the_override_is_set() {
