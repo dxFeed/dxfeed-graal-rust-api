@@ -49,6 +49,8 @@
   inherit and keep listening; the check also tries the IPv6 wildcard address. The consumer of the NetTest publisher
   test retries a refused connection after 200 ms, and the test of a connection closed by the publisher waits until
   the publisher has accepted it.
+* **\[MDAPI-819]\[RUST]** Tests: the MSRV check (Rust 1.88) no longer warns that the archive limits of
+  `dxfeed-graal-sys` are unused; their test checks them in a test function.
 
 ## v1.2.0
 
