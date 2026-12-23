@@ -577,6 +577,7 @@ impl<E: IndexedEvent + EventKind> fmt::Debug for IndexedTxModel<E> {
 }
 
 /// The builder of an [`IndexedTxModel`] (`IndexedTxModel.Builder`).
+#[must_use]
 pub struct IndexedTxModelBuilder<E: IndexedEvent + EventKind> {
     settings: Settings,
     sources: Option<Vec<IndexedEventSource>>,
@@ -744,6 +745,7 @@ impl<E: TimeSeriesEvent + EventKind> fmt::Debug for TimeSeriesTxModel<E> {
 }
 
 /// The builder of a [`TimeSeriesTxModel`] (`TimeSeriesTxModel.Builder`).
+#[must_use]
 pub struct TimeSeriesTxModelBuilder<E: TimeSeriesEvent + EventKind> {
     settings: Settings,
     from_time: Option<i64>,

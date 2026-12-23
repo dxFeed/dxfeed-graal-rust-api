@@ -181,6 +181,7 @@ impl<O: OrderEvent + EventKind + Sync> fmt::Debug for MarketDepthModel<O> {
 }
 
 /// The builder of a [`MarketDepthModel`] (`MarketDepthModel.Builder`).
+#[must_use]
 pub struct MarketDepthModelBuilder<O: OrderEvent + EventKind + Sync> {
     builder: IndexedTxModelBuilder<O>,
     depth_limit: usize,

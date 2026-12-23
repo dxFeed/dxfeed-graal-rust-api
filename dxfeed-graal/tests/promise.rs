@@ -93,6 +93,38 @@ fn timeouts() {
     assert!(promise.is_cancelled().unwrap());
 }
 
+/// A wait without the result: a timeout is `false`, a completion `true` and an exception an error.
+#[test]
+fn await_without_error_tells_a_timeout_from_a_failure() {
+    let _serial = serial();
+    let promise = Promise::<Quote>::new().unwrap();
+    assert!(!promise.await_without_error(Duration::ZERO).unwrap());
+    assert!(!promise.is_done().unwrap());
+    let start = Instant::now();
+    assert!(!promise.await_without_error(Duration::from_millis(200)).unwrap());
+    assert!(start.elapsed() >= Duration::from_millis(200));
+    assert!(promise.is_cancelled().unwrap());
+    for timeout in [Duration::ZERO, LONG] {
+        let cancelled = promise.await_without_error(timeout);
+        assert!(matches!(cancelled, Err(Error::Java(_))), "{cancelled:?}");
+    }
+
+    let promise = Promise::<Quote>::completed(&quote("AAPL")).unwrap();
+    assert!(promise.await_without_error(Duration::ZERO).unwrap());
+    assert!(promise.await_without_error(LONG).unwrap());
+
+    let promise = Promise::<Quote>::failed(JavaExceptionClass::IOException, "gone").unwrap();
+    for (timeout, class) in [
+        (Duration::ZERO, "java.io.IOException"),
+        (LONG, "com.dxfeed.promise.PromiseException"),
+    ] {
+        match promise.await_without_error(timeout) {
+            Err(Error::Java(exception)) => assert_eq!(exception.get_class_name(), class),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// Cancelling from another thread wakes a waiter long before its timeout.
 #[test]
 fn cancel_wakes_a_waiter() {
@@ -146,6 +178,7 @@ fn listener_cannot_block_on_a_promise() {
         .add_event_listener(move |quotes| {
             if quotes.count() > 0 {
                 let blocking = promise.wait(LONG);
+                assert!(matches!(promise.await_without_error(LONG), Err(Error::InCallback)));
                 let zero = promise.wait(Duration::ZERO);
                 let done = promise.is_done();
                 let cancel = promise.cancel();
@@ -408,6 +441,39 @@ fn a_new_unit_promise_completes() {
     assert!(promise.is_done().unwrap());
     assert!(promise.has_result().unwrap());
     promise.wait(LONG).unwrap();
+}
+
+/// `completed` gives promises that are done, and the handlers added to them run.
+#[test]
+fn completed_promises_are_done_with_their_results() {
+    let _serial = serial();
+    let start = live_handles();
+    let event = Promise::<Quote>::completed(&quote("AAPL")).unwrap();
+    assert!(event.is_done().unwrap());
+    assert_eq!(event.get_result().unwrap().unwrap().symbol(), "AAPL");
+    let (sender, receiver) = mpsc::channel();
+    event
+        .when_done(move |promise| sender.send(promise.has_result().unwrap()).unwrap())
+        .unwrap();
+    assert!(receiver.recv_timeout(LONG).unwrap());
+
+    let events = Promise::<Vec<TimeAndSale>>::completed(&[time_and_sale("AAPL"), time_and_sale("IBM")]).unwrap();
+    let symbols: Vec<String> = events
+        .wait(LONG)
+        .unwrap()
+        .iter()
+        .map(|e| e.symbol().to_string())
+        .collect();
+    assert_eq!(symbols, ["AAPL", "IBM"]);
+    let empty = Promise::<Vec<TimeAndSale>>::completed(&[]).unwrap();
+    assert!(empty.has_result().unwrap());
+    assert!(empty.wait(LONG).unwrap().is_empty());
+
+    let unit = Promise::<()>::completed().unwrap();
+    assert!(unit.has_result().unwrap());
+    unit.wait(LONG).unwrap();
+    drop((event, events, empty, unit));
+    assert_eq!(live_handles(), start);
 }
 
 #[test]

@@ -190,6 +190,7 @@ impl<E: IndexedEvent + EventKind> fmt::Debug for IndexedEventTxModel<E> {
 }
 
 /// The builder of an [`IndexedEventTxModel`] (`IndexedEventTxModel.Builder`).
+#[must_use]
 pub struct IndexedEventTxModelBuilder<E: IndexedEvent + EventKind> {
     feed: Option<DXFeed>,
     symbol: Option<Symbol>,
