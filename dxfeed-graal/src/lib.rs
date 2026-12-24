@@ -207,12 +207,10 @@
 //! The crate follows Semantic Versioning since 1.0.0: a patch release fixes bugs, a minor release adds to the API and
 //! may move to a newer SDK, and only a major release breaks code that builds against the public API.
 //!
-//! - The event types, [`InstrumentProfile`](ipf::InstrumentProfile) and the enums that mirror Java enums are
-//!   `#[non_exhaustive]`: a minor release may add fields and variants as the SDK and the Java API grow. Make an event
-//!   with `new` and field writes, and match these enums with a wildcard arm.
-//! - The enums [`InstrumentProfileField`](ipf::InstrumentProfileField),
-//!   [`InstrumentProfileType`](ipf::InstrumentProfileType), [`RoundingMode`](glossary::RoundingMode), [`Symbol`] and
-//!   [`PollResult`](event_queue::PollResult) are exhaustive: they get no new variants before the next major release.
+//! - The event types, [`InstrumentProfile`](ipf::InstrumentProfile), [`Symbol`],
+//!   [`PollResult`](event_queue::PollResult) and the enums that mirror Java enums are `#[non_exhaustive]`: a minor
+//!   release may add fields and variants as the SDK and the Java API grow. Make an event with `new` and field writes,
+//!   and match these enums with a wildcard arm.
 //! - The feature `experimental` is outside this promise: its items wrap SDK functions that the SDK may change in a
 //!   minor release, so they may change in a minor release of the crate too.
 //! - Items hidden from the documentation are not part of the API.

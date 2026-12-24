@@ -15,6 +15,7 @@ use crate::isolate::{Thread, call, out_string};
 
 /// How [`PriceIncrements::round_price_with_mode`] rounds a price, as Java's `java.math.RoundingMode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum RoundingMode {
     /// Away from zero (`UP`).
     Up,

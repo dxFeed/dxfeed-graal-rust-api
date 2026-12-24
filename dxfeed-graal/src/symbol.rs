@@ -97,6 +97,7 @@ use crate::isolate;
 /// # }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Symbol {
     /// A string symbol, such as `AAPL`.
     String(String),

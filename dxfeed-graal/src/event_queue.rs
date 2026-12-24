@@ -49,6 +49,7 @@
 //!     PollResult::Events(quotes) => println!("{quotes:?}"),
 //!     PollResult::NoEvents => println!("no quotes yet"),
 //!     PollResult::Closed => println!("the queue is closed"),
+//!     _ => {}
 //! }
 //! # Ok::<(), dxfeed_graal::Error>(())
 //! ```
@@ -70,6 +71,7 @@ use crate::subscription::DXFeedSubscription;
 
 /// The result of a poll.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum PollResult<T> {
     /// The events that arrived, at least one.
     Events(T),
