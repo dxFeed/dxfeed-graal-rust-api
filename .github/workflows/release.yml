@@ -5,7 +5,8 @@ name: Release
 
 # A tag v<major>.<minor>.<patch>[-<suffix>] publishes a GitHub release with the Tools and Samples archives of every
 # platform of the SDK and the notes of the version, then the crates on crates.io (HOW_TO_RELEASE.md). Pull requests
-# that touch the release path, and a manual run, build and check the same archives without publishing.
+# that touch the release path, and a manual run, build and check the same archives without publishing. ReleaseNotes.md
+# alone starts nothing here, as every pull request changes it: build.yml checks the notes.
 on:
   push:
     tags: [ 'v*.*.*' ]
@@ -21,7 +22,6 @@ on:
       - dxfeed-graal-sys/build/**
       - dxfeed-graal-sys/Cargo.toml
       - dxfeed-graal/Cargo.toml
-      - ReleaseNotes.md
       - Cargo.toml
       - Cargo.lock
   workflow_dispatch:

@@ -34,6 +34,8 @@
   The release builds Linux archives in an Oracle Linux 8 image pinned by digest, and installs rustup there from a
   pinned `rustup-init` checked by its SHA-256. The crates `dxfeed-graal`, `dxfeed-graal-sys` and `dxfeed-graal-build`
   carry the `LICENSE` file.
+* **\[MDAPI-784]\[RUST]** CI: a pull request that changes `ReleaseNotes.md` no longer runs the release workflow for that
+  alone, which halves its macOS jobs; the CI workflow checks the release notes.
 * **\[MDAPI-779]\[RUST]** The SDK download of `dxfeed-graal-sys`: HTTPS only, also in a redirect; the build unpacks
   the copy of the archive whose SHA-256 it has checked, and fails on an archive of more than 4096 entries or 1 GiB
   unpacked. `DXFEED_GRAAL_SDK_SHA256` must be 64 hex digits and gives a build warning. A cached archive that does not

@@ -90,6 +90,10 @@ jobs:
           sdk="$(ls -d target/debug/build/dxfeed-graal-sys-*/out/graal-native-sdk-*/ | head -n 1)"
           cargo run --locked -p xtask -- check-api "$sdk"
 
+      # The section of the workspace version in ReleaseNotes.md, as the release workflow takes it.
+      - name: Release notes
+        run: cargo run -q --locked -p xtask -- release-notes "$(cargo run -q --locked -p xtask -- release-tag)"
+
       # The crates of the API as crates.io gets them: packed, then built from the packages (HOW_TO_RELEASE.md). Not
       # publish --dry-run, which fails once the version is on crates.io.
       - name: Packages

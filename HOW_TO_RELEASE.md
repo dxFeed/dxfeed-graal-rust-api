@@ -66,8 +66,8 @@ On a branch, in a pull request:
    cargo run -p xtask -- release-notes vX.Y.Z
    ```
 
-The pull request runs the release workflow too (it touches `Cargo.toml` and `ReleaseNotes.md`): it builds and checks
-the archives of every platform and publishes nothing. Merge it when both workflows are green.
+The pull request runs the release workflow too (it touches `Cargo.toml`): it builds and checks the
+archives of every platform and publishes nothing. Merge it when both workflows are green.
 
 ## Release
 
