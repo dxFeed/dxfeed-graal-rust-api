@@ -1,17 +1,14 @@
 //! The message connectors of endpoints, with a local publisher as the peer.
 
-use std::net::TcpListener;
+mod support;
+
 use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::Quote;
 use dxfeed_graal::{DXEndpoint, MessageConnector, MessageConnectorKind, MessageConnectorState, Role, State};
+use support::ports::free_port;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// A local port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 /// Polls `condition` until it holds, failing with `what` after [`TIMEOUT`].
 fn wait_until(what: &str, mut condition: impl FnMut() -> bool) {

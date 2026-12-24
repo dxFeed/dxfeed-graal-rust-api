@@ -1,5 +1,6 @@
 //! Errors without a caller (`ErrorManager` of the C++ API).
 
+use std::any::Any;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt;
@@ -234,17 +235,18 @@ fn dispatch(mut info: ErrorInfo) {
     };
     // `IN_HANDLER` has no destructor, so it is available even on a thread being torn down.
     if !IN_HANDLER.with(|flag| flag.replace(true)) {
-        call(handler.as_ref(), &info);
+        call(handler, &info);
         IN_HANDLER.with(|flag| flag.set(false));
     }
 }
 
-fn call(handler: Option<&Handler>, info: &ErrorInfo) {
-    // The handler is the last stop of an error: its own panic has nowhere to go.
-    drop_panic(panic::catch_unwind(AssertUnwindSafe(|| match handler {
+fn call(handler: Option<Handler>, info: &ErrorInfo) {
+    // The handler is the last stop of an error: its own panic has nowhere to go, nor has one of its drop, which happens
+    // here if the handler was replaced meanwhile.
+    guard((), move || match handler {
         Some(handler) => handler(info),
         None => ErrorManager::default_handler(info),
-    })));
+    });
 }
 
 /// Reports the failed release of the native data of the SDK named by `component`, unless the process is exiting or
@@ -269,16 +271,25 @@ pub(crate) fn report_panic(component: &str, what: &str, result: thread::Result<(
             .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("unknown panic");
         ErrorManager::report(component, format!("{what} panicked: {message}"));
-        drop_panic::<()>(Err(payload));
+        drop_payload(payload);
     }
 }
 
-/// Drops the result of a call that may have panicked. A panic payload whose `Drop` panics in turn is leaked: no panic
-/// may leave a callback of the SDK, where it would abort the process.
-pub(crate) fn drop_panic<T>(result: thread::Result<T>) {
-    if let Err(payload) = result
-        && let Err(again) = panic::catch_unwind(AssertUnwindSafe(move || drop(payload)))
-    {
+/// Runs `body` and returns its result, or `default` if it panicked. Every callback of the SDK runs its body in it, as a
+/// panic that left the callback would abort the process; the body reports the panics of user code itself.
+pub(crate) fn guard<T>(default: T, body: impl FnOnce() -> T) -> T {
+    match panic::catch_unwind(AssertUnwindSafe(body)) {
+        Ok(result) => result,
+        Err(payload) => {
+            drop_payload(payload);
+            default
+        }
+    }
+}
+
+/// Drops the payload of a panic; one whose `Drop` panics in turn is leaked.
+fn drop_payload(payload: Box<dyn Any + Send>) {
+    if let Err(again) = panic::catch_unwind(AssertUnwindSafe(move || drop(payload))) {
         std::mem::forget(again);
     }
 }
@@ -298,8 +309,8 @@ mod tests {
 
     #[test]
     fn a_payload_that_panics_on_drop_is_leaked() {
-        let result: thread::Result<()> = panic::catch_unwind(|| panic::panic_any(PanicOnDrop));
         // A panic of the drop would fail the test.
-        drop_panic::<()>(result);
+        assert_eq!(guard(0, || panic::panic_any(PanicOnDrop)), 0);
+        assert_eq!(guard(0, || 1), 1);
     }
 }

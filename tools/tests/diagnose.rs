@@ -1,17 +1,19 @@
 //! The Diagnose tool as a child process against a publisher of the test process; the network is loopback only.
 #![cfg(feature = "experimental")]
 
-use std::io::ErrorKind;
-use std::net::TcpListener;
+#[path = "../../dxfeed-graal/tests/support/ports.rs"]
+mod ports;
+
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
 use dxfeed_graal::event::Quote;
 use dxfeed_graal::{DXEndpoint, Role};
+use ports::{free_port, spawn};
 
 /// A publisher on a free local port that publishes a quote of a symbol every 50 ms until it is dropped.
 struct QuotePublisher {
@@ -61,33 +63,6 @@ impl Drop for QuotePublisher {
     }
 }
 
-/// Keeps the probe listeners of [`free_port`] out of the children of the test process. On macOS the standard library
-/// makes a socket and marks it close-on-exec in a second call, and `Command` spawns without closing the other
-/// descriptors, so a child spawned meanwhile inherits the probe, which then goes on listening in the child after the
-/// test closed its copy. Probes are made under the read lock and children are spawned under the write lock.
-static SPAWNING: RwLock<()> = RwLock::new(());
-
-/// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
-/// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the
-/// publisher; it is distinct within the test binary. Each address is checked on its own, since macOS lets a socket bind
-/// an address next to a listener of the wildcard address of the other family; a host without IPv6 skips that check.
-fn free_port() -> u16 {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    const FIRST: u32 = 20000;
-    const COUNT: u32 = 12000;
-    let offset = std::process::id() % 500 * 20;
-    loop {
-        let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
-        let _guard = SPAWNING.read().unwrap_or_else(PoisonError::into_inner);
-        if TcpListener::bind(("0.0.0.0", port)).is_ok()
-            && TcpListener::bind(("127.0.0.1", port)).is_ok()
-            && !TcpListener::bind(("::", port)).is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
-        {
-            return port;
-        }
-    }
-}
-
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -105,16 +80,13 @@ impl Drop for TempFile {
 }
 
 fn tools(args: &[&str]) -> (Option<i32>, String) {
-    let child = {
-        let _guard = SPAWNING.write().unwrap_or_else(PoisonError::into_inner);
+    let child = spawn(
         Command::new(env!("CARGO_BIN_EXE_Tools"))
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap()
-    };
+            .stderr(Stdio::piped()),
+    );
     let Output { status, stdout, stderr } = child.wait_with_output().unwrap();
     let text = format!(
         "{}{}",

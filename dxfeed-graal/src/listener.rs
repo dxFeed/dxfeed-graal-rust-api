@@ -514,12 +514,8 @@ unsafe extern "C" fn tx_trampoline(
     is_snapshot: i32,
     user_data: *mut c_void,
 ) {
-    // SAFETY: the SDK keeps the source and its name alive until this call returns.
-    let source = unsafe { source.as_ref() }
-        .map(|source| unsafe { IndexedEventSource::from_sys(source) })
-        .unwrap_or_default();
-    // SAFETY: `user_data` is the state of a transactional model listener, and the SDK keeps the list alive until this
-    // call returns.
+    // SAFETY: `user_data` is the state of a transactional model listener, and the SDK keeps the source, its name and
+    // the list alive until this call returns.
     unsafe {
         dispatch::<TxClosure>(
             thread,
@@ -527,7 +523,13 @@ unsafe extern "C" fn tx_trampoline(
             "TxModel",
             "a transactional model listener",
             Nested::Warn,
-            |closure| closure(source, Events::new(events), is_snapshot != 0),
+            |closure| {
+                let source = source
+                    .as_ref()
+                    .map(|source| IndexedEventSource::from_sys(source))
+                    .unwrap_or_default();
+                closure(source, Events::new(events), is_snapshot != 0)
+            },
         )
     };
 }
@@ -985,7 +987,7 @@ unsafe fn dispatch<C: ?Sized>(
         Arc::increment_strong_count(state);
         Arc::from_raw(state)
     };
-    crate::error_manager::drop_panic(panic::catch_unwind(AssertUnwindSafe(|| {
+    crate::error_manager::guard((), || {
         let _scope = CallbackScope::enter(thread);
         let me = thread_id();
         if state.running.load(Ordering::Acquire) == me {
@@ -1032,9 +1034,9 @@ unsafe fn dispatch<C: ?Sized>(
                 );
             }
         }
-    })));
+    });
     // The last reference, after a failed release, drops the closure, whose `Drop` may panic.
-    crate::error_manager::drop_panic(panic::catch_unwind(AssertUnwindSafe(move || drop(state))));
+    crate::error_manager::guard((), move || drop(state));
 }
 
 #[cfg(test)]

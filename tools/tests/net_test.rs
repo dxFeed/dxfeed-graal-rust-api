@@ -1,16 +1,19 @@
 //! The NetTest tool as a child process; the network is loopback only.
 
-use std::io::{ErrorKind, Read, Write};
+#[path = "../../dxfeed-graal/tests/support/ports.rs"]
+mod ports;
+
+use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, Once, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, Once};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use dxfeed_graal::event::{TimeAndSale, Trade};
 use dxfeed_graal::{DXEndpoint, Role, system};
+use ports::{free_port, listening, spawn};
 use regex::Regex;
 
 /// The summary line of the C tool.
@@ -151,47 +154,6 @@ impl Tool {
 
 fn run(args: &[&str]) -> Outcome {
     Tool::start(args).finish()
-}
-
-/// Keeps the listening sockets of the test process out of its children. On macOS the standard library makes a socket
-/// and marks it close-on-exec in a second call, and `Command` spawns without closing the other descriptors, so a child
-/// that a parallel test spawns between the two calls inherits the socket: a probe listener of [`free_port`] then goes
-/// on listening in that child after the test closed its copy, and a client of the tool connects to it and receives
-/// nothing. Listeners are made under the read lock and children are spawned under the write lock.
-static SPAWNING: RwLock<()> = RwLock::new(());
-
-/// Makes listening sockets that no child spawned meanwhile inherits.
-fn listening<T>(make: impl FnOnce() -> T) -> T {
-    let _guard = SPAWNING.read().unwrap_or_else(PoisonError::into_inner);
-    make()
-}
-
-/// Spawns a child that inherits no listener that the test is making.
-fn spawn(command: &mut Command) -> Child {
-    let _guard = SPAWNING.write().unwrap_or_else(PoisonError::into_inner);
-    command.spawn().unwrap()
-}
-
-/// A free port for a listener of a test. It lies below the ephemeral ranges of Windows, macOS (49152 and up) and Linux
-/// (32768 and up), so the client socket of a parallel test cannot take it between this check and the bind of the tool;
-/// it is distinct within the test binary. Each address is checked on its own, since macOS lets a socket bind an address
-/// next to a listener of the wildcard address of the other family; a host without IPv6 skips that check.
-fn free_port() -> u16 {
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    const FIRST: u32 = 20000;
-    const COUNT: u32 = 12000;
-    let offset = std::process::id() % 500 * 20;
-    loop {
-        let port = (FIRST + (offset + NEXT.fetch_add(1, Ordering::Relaxed)) % COUNT) as u16;
-        let free = listening(|| {
-            TcpListener::bind(("0.0.0.0", port)).is_ok()
-                && TcpListener::bind(("127.0.0.1", port)).is_ok()
-                && !TcpListener::bind(("::", port)).is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
-        });
-        if free {
-            return port;
-        }
-    }
 }
 
 fn now_millis() -> i64 {

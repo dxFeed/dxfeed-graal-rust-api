@@ -556,17 +556,19 @@ unsafe extern "C" fn when_done_trampoline<T: PromiseResult>(
     // SAFETY: `user_data` is the reference to the state that `add_handler` gave the SDK, which calls the handler at
     // most once.
     let state = unsafe { Arc::from_raw(user_data.cast_const().cast::<HandlerState<T>>()) };
-    let Some(WhenDone { promise, closure }) = crate::lock(&state).take() else {
-        return;
-    };
-    let _scope = CallbackScope::enter(thread);
-    crate::error_manager::report_panic(
-        "Promise",
-        "a promise handler",
-        panic::catch_unwind(AssertUnwindSafe(|| closure(&promise))),
-    );
-    // The SDK does not use the promise after the handler returns.
-    drop(promise);
+    crate::error_manager::guard((), move || {
+        let Some(WhenDone { promise, closure }) = crate::lock(&state).take() else {
+            return;
+        };
+        let _scope = CallbackScope::enter(thread);
+        crate::error_manager::report_panic(
+            "Promise",
+            "a promise handler",
+            panic::catch_unwind(AssertUnwindSafe(|| closure(&promise))),
+        );
+        // The SDK does not use the promise after the handler returns.
+        drop(promise);
+    });
 }
 
 /// The combinations of promises (`Promises`).

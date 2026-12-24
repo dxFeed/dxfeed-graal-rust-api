@@ -1,11 +1,15 @@
 //! Errors without a caller: the handler and the journal of `ErrorManager`.
 
-use std::net::TcpListener;
+mod support;
+
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use dxfeed_graal::{DXEndpoint, Error, ErrorInfo, ErrorManager, Role, State};
+use dxfeed_graal::event::Quote;
+use dxfeed_graal::schedule::{CustomDayFilter, Schedule};
+use dxfeed_graal::{DXEndpoint, Error, ErrorInfo, ErrorManager, Promise, Role, State};
+use support::ports::free_port;
 
 /// `ErrorManager` is global: the tests of this file take turns and restore its defaults.
 fn exclusive() -> MutexGuard<'static, ()> {
@@ -123,6 +127,55 @@ fn a_report_from_the_handler_goes_to_the_journal_only_and_a_panic_is_ignored() {
     ErrorManager::reset_handler();
 }
 
+/// Panics when dropped.
+struct PanicOnDrop;
+
+impl Drop for PanicOnDrop {
+    fn drop(&mut self) {
+        panic!("test panic in the drop of an error handler");
+    }
+}
+
+/// A handler that is replaced while it runs is dropped after the report, inside the callback of the SDK: a panic of
+/// that drop would abort the process.
+#[test]
+fn a_panic_of_the_drop_of_a_replaced_handler_is_ignored() {
+    let _guard = exclusive();
+    let reset_itself = || {
+        let captured = PanicOnDrop;
+        ErrorManager::set_handler(move |_| {
+            let _captured = &captured;
+            ErrorManager::reset_handler();
+        });
+    };
+
+    reset_itself();
+    let promise = Promise::<Quote>::completed(&Quote::new("AAPL")).unwrap();
+    promise
+        .when_done(|_| panic!("test panic in a promise handler"))
+        .unwrap();
+    let error = ErrorManager::get_last_error().unwrap();
+    assert!(error.message.ends_with("test panic in a promise handler"), "{error}");
+
+    reset_itself();
+    // The SDK calls the predicate for the 29th and the 30th.
+    let filter = CustomDayFilter::with_predicate(0, None, None, None, |day| {
+        assert_ne!(day.get_day_of_month().unwrap(), 29, "test panic in a predicate");
+        true
+    })
+    .unwrap();
+    let schedule = Schedule::get_instance_by_definition("(tz=GMT;0=)").unwrap();
+    let day = schedule.get_day_by_year_month_day(20261028).unwrap();
+    let next = day.get_next_day(&filter).unwrap();
+    assert_eq!(next.get_year_month_day().unwrap(), 20261030);
+    let error = ErrorManager::get_last_error().unwrap();
+    assert!(error.message.contains("test panic in a predicate"), "{error}");
+
+    reset_itself();
+    ErrorManager::report("Test", "from user code");
+    assert_eq!(ErrorManager::get_last_error().unwrap().message, "from user code");
+}
+
 #[test]
 fn a_panic_of_a_listener_is_reported() {
     let _guard = exclusive();
@@ -136,8 +189,7 @@ fn a_panic_of_a_listener_is_reported() {
         })
         .unwrap();
     // Nothing listens on the port, so the endpoint keeps connecting.
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    endpoint.connect(&format!("127.0.0.1:{port}")).unwrap();
+    endpoint.connect(&format!("127.0.0.1:{}", free_port())).unwrap();
     while states.recv_timeout(Duration::from_secs(10)).unwrap() != State::Connecting {}
     endpoint.close_and_await_termination().unwrap();
     let errors = errors.lock().unwrap().clone();

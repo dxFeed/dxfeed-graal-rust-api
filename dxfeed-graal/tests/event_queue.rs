@@ -327,8 +327,7 @@ fn a_closed_queue_lets_the_endpoint_terminate() {
     let queue = EventQueue::new(&subscription).unwrap();
     subscription.add_symbols(["AAPL"]).unwrap();
     hub.publisher.publish_events(&[quote("AAPL").into()]).unwrap();
-    // Let the hub deliver the quote to the subscription, so that the queue holds it.
-    thread::sleep(Duration::from_millis(300));
+    // The hub has put the quote into the queue when the publisher returns.
     queue.close().unwrap();
     assert_eq!(
         queue.get_dropped_events().unwrap(),
@@ -348,7 +347,6 @@ fn the_endpoint_awaits_the_events_that_the_queue_holds() {
     let queue = EventQueue::new(&subscription).unwrap();
     subscription.add_symbols(["AAPL"]).unwrap();
     hub.publisher.publish_events(&[quote("AAPL").into()]).unwrap();
-    thread::sleep(Duration::from_millis(300));
     let (sender, terminated) = mpsc::channel();
     let endpoint = hub.endpoint;
     thread::spawn(move || sender.send(endpoint.close_and_await_termination().is_ok()));
@@ -378,8 +376,6 @@ fn child_a_full_buffer_drops_the_oldest_events() {
     subscription.add_symbols(["AAPL"]).unwrap();
     let events: Vec<Event> = (0..100).map(|_| time_and_sale("AAPL").into()).collect();
     hub.publisher.publish_events(&events).unwrap();
-    // Let the hub deliver the events into the buffer of the subscription before the poll takes them.
-    thread::sleep(Duration::from_millis(500));
     let PollResult::Events(sales) = queue.poll(Some(WAIT), 0).unwrap() else {
         panic!("no events");
     };

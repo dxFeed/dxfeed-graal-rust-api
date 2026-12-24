@@ -1316,19 +1316,21 @@ unsafe fn run_predicate<P: ?Sized, H: SdkHandle + 'static, V>(
     if isolate::exiting() {
         return 0;
     }
-    let _scope = CallbackScope::enter(thread);
-    // SAFETY: the caller guarantees that `user_data` points to the live predicate.
-    let predicate = unsafe { &*user_data.cast::<Box<P>>() };
-    let mut accepted = false;
-    let result = panic::catch_unwind(AssertUnwindSafe(|| {
-        // SAFETY: the caller guarantees that the handle is live.
-        match unsafe { Handle::clone_raw(raw) } {
-            Ok(handle) => accepted = test(predicate, &wrap(handle)),
-            Err(error) => crate::ErrorManager::report_error("Schedule", &error),
-        }
-    }));
-    crate::error_manager::report_panic("Schedule", what, result);
-    i32::from(accepted)
+    crate::error_manager::guard(0, || {
+        let _scope = CallbackScope::enter(thread);
+        // SAFETY: the caller guarantees that `user_data` points to the live predicate.
+        let predicate = unsafe { &*user_data.cast::<Box<P>>() };
+        let mut accepted = false;
+        let result = panic::catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: the caller guarantees that the handle is live.
+            match unsafe { Handle::clone_raw(raw) } {
+                Ok(handle) => accepted = test(predicate, &wrap(handle)),
+                Err(error) => crate::ErrorManager::report_error("Schedule", &error),
+            }
+        }));
+        crate::error_manager::report_panic("Schedule", what, result);
+        i32::from(accepted)
+    })
 }
 
 unsafe extern "C" fn day_trampoline(

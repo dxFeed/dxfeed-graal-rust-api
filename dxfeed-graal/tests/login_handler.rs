@@ -3,7 +3,8 @@
 
 #![cfg(feature = "experimental")]
 
-use std::net::TcpListener;
+mod support;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -11,16 +12,12 @@ use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::Quote;
 use dxfeed_graal::{AuthToken, DXEndpoint, DXFeedSubscription, LoginHandler, LoginRequest, Role};
+use support::ports::free_port;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 const USER: &str = "rust";
 const PASSWORD: &str = "secret";
 const SYMBOL: &str = "LOGIN";
-
-/// A local port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 /// A token of the user with `password`.
 fn token(password: &str) -> AuthToken {

@@ -69,6 +69,10 @@
   the publisher has accepted it.
 * **\[MDAPI-819]\[RUST]** Tests: the MSRV check (Rust 1.88) no longer warns that the archive limits of
   `dxfeed-graal-sys` are unused; their test checks them in a test function.
+* **\[MDAPI-784]\[RUST]** An `ErrorManager` handler that is replaced while it runs, and whose drop panics, no longer
+  aborts the process: every callback of the SDK runs under one guard that lets no panic out, and the drop of the
+  handler is inside it. Each kind of callback has a test with a panicking closure. The tests take their ports from one
+  helper outside the ephemeral ranges, and wait for conditions instead of fixed times where the SDK shows one.
 
 ## v1.2.0
 

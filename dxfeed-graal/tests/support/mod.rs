@@ -2,6 +2,8 @@
 
 #![allow(dead_code)] // Each test binary uses a part.
 
+pub mod ports;
+
 use std::future::{Future, IntoFuture};
 use std::io::Read;
 use std::pin::{Pin, pin};
@@ -58,13 +60,13 @@ pub fn is_g1() -> bool {
 /// Runs `scenario` in a child process; returns its exit status, stdout and stderr. Panics if it runs no test or does
 /// not exit within 60 seconds.
 fn run_scenario(scenario: &str) -> (ExitStatus, String, String) {
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args([scenario, "--exact", "--ignored", "--nocapture"])
-        .env(CHILD, "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = ports::spawn(
+        Command::new(std::env::current_exe().unwrap())
+            .args([scenario, "--exact", "--ignored", "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    );
     let read = |mut pipe: Box<dyn Read + Send>| {
         thread::spawn(move || {
             // Bytes that are not UTF-8 are replaced rather than losing the whole output.
