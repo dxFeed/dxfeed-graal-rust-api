@@ -1,5 +1,7 @@
 //! Handle ownership. One test only: the live-handle count is process-wide.
 
+mod support;
+
 use std::cell::RefCell;
 
 use dxfeed_graal::__private::live_handles;
@@ -7,6 +9,7 @@ use dxfeed_graal::event::{Order, Quote, TimeAndSale};
 use dxfeed_graal::model::{IndexedTxModel, TimeSeriesTxModel};
 use dxfeed_graal::schedule::Schedule;
 use dxfeed_graal::{DXEndpoint, DXFeedSubscription, Role};
+use support::ports::free_port;
 
 thread_local! {
     static KEPT: RefCell<Option<DXEndpoint>> = const { RefCell::new(None) };
@@ -100,11 +103,7 @@ fn handles_are_released() {
     // The connectors are cloned from an SDK list, which is freed apart from them; a connector keeps no endpoint, and
     // the clones of one connector share its handle.
     {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         let endpoint = DXEndpoint::create().unwrap();
         endpoint
             .connect(&format!("(127.0.0.1:{port})(127.0.0.1:{port})"))
@@ -133,11 +132,7 @@ fn handles_are_released() {
         drop(endpoint);
         assert_eq!(live_handles(), before);
 
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port();
         let endpoint = DXEndpoint::create().unwrap();
         let (sender, calls) = std::sync::mpsc::channel();
         endpoint

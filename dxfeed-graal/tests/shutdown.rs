@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use dxfeed_graal::__private::live_handles;
 use dxfeed_graal::event::Quote;
-use dxfeed_graal::{DXEndpoint, DXFeedSubscription, Error, ManualExecutor, Role, system};
+use dxfeed_graal::{DXEndpoint, DXFeedSubscription, Error, ManualExecutor, Role, State, system};
 use support::{Hub, collect, is_child, is_time, quote, quote_with_bid, run_child};
 
 /// A feed endpoint connected to a local socket, with a subscription and a listener.
@@ -26,8 +26,9 @@ fn connected() -> (TcpListener, DXEndpoint, DXFeedSubscription<Quote>) {
     subscription.add_event_listener(|_| {}).unwrap();
     subscription.add_symbols(&["AAPL"]).unwrap();
     // Let the endpoint connect, so its connection threads run.
-    let _ = peer.accept();
-    thread::sleep(Duration::from_millis(200));
+    while endpoint.get_state().unwrap() != State::Connected {
+        thread::sleep(Duration::from_millis(5));
+    }
     (peer, endpoint, subscription)
 }
 

@@ -371,6 +371,28 @@ fn a_panicking_predicate_rejects_and_is_reported() {
         "{:?}",
         ErrorManager::get_errors()
     );
+
+    let sessions = CustomSessionFilter::with_predicate(None, Some(true), |session| {
+        assert_ne!(
+            session.get_type().unwrap(),
+            SessionType::PreMarket,
+            "test panic in a session predicate"
+        );
+        true
+    })
+    .unwrap();
+    let day = schedule.get_day_by_year_month_day(20261028).unwrap();
+    assert_eq!(
+        day.get_first_session(&sessions).unwrap().get_type().unwrap(),
+        SessionType::Regular
+    );
+    assert!(
+        ErrorManager::get_errors()
+            .iter()
+            .any(|e| e.component == "Schedule" && e.message.contains("test panic in a session predicate")),
+        "{:?}",
+        ErrorManager::get_errors()
+    );
 }
 
 #[test]

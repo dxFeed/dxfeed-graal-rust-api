@@ -23,7 +23,8 @@ fn serial() -> MutexGuard<'static, ()> {
 const WAIT: Duration = Duration::from_secs(5);
 const LONG: Duration = Duration::from_secs(10);
 
-/// Lets the hub deliver what was published to the subscriptions, so that their queues hold it.
+/// Gives time to work that a test expects not to happen, or whose end nothing tells. The events need no such wait: they
+/// are in the queues when the publisher returns.
 fn settle() {
     thread::sleep(Duration::from_millis(300));
 }
@@ -67,13 +68,12 @@ fn next_quote<S: AsRef<DXFeedSubscription<Quote>>>(stream: &mut EventStream<Quot
     }
 }
 
-/// Publishes a quote of `symbol` with `bid` for each of `bids`, letting the hub deliver each.
+/// Publishes a quote of `symbol` with `bid` for each of `bids`.
 fn publish_bids(hub: &Hub, symbol: &str, bids: &[f64]) {
     for &bid in bids {
         hub.publisher
             .publish_events(&[quote_with_bid(symbol, bid).into()])
             .unwrap();
-        settle();
     }
 }
 
@@ -124,7 +124,6 @@ fn an_unpolled_queue_keeps_the_last_quote_of_a_symbol() {
         hub.publisher
             .publish_events(&[quote_with_bid("S1", bid + 10.0).into()])
             .unwrap();
-        settle();
     }
     let mut quotes = poll_events(&queue, 2);
     quotes.sort_by(|a, b| a.symbol.cmp(&b.symbol));
@@ -145,7 +144,6 @@ fn an_unpolled_queue_keeps_every_time_and_sale() {
         let mut sale = time_and_sale("S0");
         sale.price = price;
         hub.publisher.publish_events(&[sale.into()]).unwrap();
-        settle();
     }
     let prices: Vec<_> = poll_events(&queue, 3).iter().map(|s| s.price).collect();
     assert_eq!(prices, [1.0, 2.0, 3.0]);
@@ -208,7 +206,6 @@ fn stream_conflates_the_quotes_published_while_no_task_waits() {
                 quote_with_bid("S1", bid + 10.0).into(),
             ])
             .unwrap();
-        settle();
     }
     let mut bids: Vec<_> = (0..2)
         .map(|_| next_quote(&mut stream))
@@ -235,13 +232,13 @@ fn stream_takes_nothing_while_its_buffer_holds_events() {
             quote_with_bid("S2", 1.0).into(),
         ])
         .unwrap();
-    settle();
     // The first request brings a batch (all three quotes unless the hub is slow), with one wake.
     assert!(poll(&mut stream, &waker).is_pending());
     assert!(eventually(|| stream.buffered() > 0), "{stream:?}");
     let buffered = stream.buffered();
     assert_eq!(waker.total(), 1);
     publish_bids(&hub, "S0", &[2.0, 3.0, 4.0]);
+    settle();
     assert_eq!(stream.buffered(), buffered, "taken from the SDK with no request");
     assert_eq!(waker.total(), 1, "woken with no task waiting");
     let first: Vec<_> = (0..buffered)
@@ -280,7 +277,6 @@ fn time_series_stream_keeps_every_event() {
         sale.price = price;
         sale.index += n as i64;
         hub.publisher.publish_events(&[sale.into()]).unwrap();
-        settle();
     }
     // The SDK may give the sales of a time series newest first.
     let mut prices: Vec<_> = (0..3)
@@ -455,7 +451,6 @@ fn close_counts_the_events_that_the_sdk_held() {
             quote_with_bid("S2", 1.0).into(),
         ])
         .unwrap();
-    settle();
     stream.close().unwrap();
     assert_eq!((stream.buffered(), stream.dropped()), (0, 3));
     assert!(matches!(next(&mut stream), Some(None)));
@@ -561,6 +556,7 @@ fn awaited_close_of_one_endpoint_keeps_the_stream() {
     settle();
 
     publish_bids(&second, "S1", &[1.0, 2.0, 3.0]);
+    settle();
     if stream.buffered() != 0 {
         let state = format!("{stream:?}");
         let taken: Vec<_> = (0..stream.buffered())

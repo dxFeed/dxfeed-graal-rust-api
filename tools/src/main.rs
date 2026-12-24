@@ -14,6 +14,9 @@ mod latency_test;
 mod metrics;
 mod net_test;
 mod perf_test;
+#[cfg(test)]
+#[path = "../../dxfeed-graal/tests/support/ports.rs"]
+mod ports;
 mod qds;
 mod stats;
 mod tape;

@@ -1,19 +1,16 @@
 //! Endpoint states, state listeners and the lifecycle calls, with a local publisher as the peer and tape files.
 
-use std::net::TcpListener;
+mod support;
+
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::Quote;
 use dxfeed_graal::{DXEndpoint, Error, Event, Role, State};
+use support::ports::free_port;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
-
-/// A local port that was free a moment ago.
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-}
 
 /// A path in the temporary directory, unique to this process and `name`.
 fn temp_file(name: &str) -> PathBuf {

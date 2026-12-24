@@ -23,7 +23,8 @@ fn serial() -> MutexGuard<'static, ()> {
 
 const LONG: Duration = Duration::from_secs(10);
 
-/// Lets the hub deliver what was published to the subscriptions, so that the queue holds it.
+/// Gives time to work that a test expects not to happen, or whose end nothing tells. The events need no such wait: they
+/// are in the queues when the publisher returns.
 fn settle() {
     thread::sleep(Duration::from_millis(300));
 }
@@ -67,13 +68,12 @@ fn bid((tag, event): (i64, Event)) -> (i64, String, f64) {
     }
 }
 
-/// Publishes a quote of `symbol` with `bid` for each of `bids`, letting the hub deliver each.
+/// Publishes a quote of `symbol` with `bid` for each of `bids`.
 fn publish_bids(hub: &Hub, symbol: &str, bids: &[f64]) {
     for &bid in bids {
         hub.publisher
             .publish_events(&[quote_with_bid(symbol, bid).into()])
             .unwrap();
-        settle();
     }
 }
 
@@ -212,7 +212,6 @@ fn awaited_close_runs_the_pending_work_of_the_executor() {
     let hub = Hub::with_default_executor();
     let stream = SharedEventQueue::new().unwrap().into_stream().unwrap();
     let (model, _candles, changes) = candle_model(&hub, &stream);
-    settle();
     let (sender, terminated) = mpsc::channel();
     let endpoint = hub.endpoint;
     thread::spawn(move || sender.send(endpoint.close_and_await_termination().is_ok()));
@@ -338,7 +337,6 @@ fn close_drains_the_buffer_then_ends() {
     hub.publisher
         .publish_events(&[quote_with_bid("S0", 1.0).into(), quote_with_bid("S1", 1.0).into()])
         .unwrap();
-    settle();
     stream.close().unwrap();
     assert_eq!((stream.buffered(), stream.dropped()), (0, 2));
     assert!(matches!(next(&mut stream), Some(None)));
@@ -401,6 +399,7 @@ fn awaited_close_takes_the_events_that_the_queue_holds() {
     settle();
 
     publish_bids(&second, "S1", &[1.0, 2.0, 3.0]);
+    settle();
     assert_eq!(stream.buffered(), 0, "taken from the SDK with no request: {stream:?}");
     assert_eq!(bid(next_event(&mut stream)), (2, "S1".to_owned(), 3.0));
 }

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use dxfeed_graal::logging::{self, LogLevel, LogRecord};
 use dxfeed_graal::{DXEndpoint, Error, ErrorManager, system};
+use support::ports::free_port;
 use support::{is_child, run_child};
 
 /// How long a scenario waits for a message of the log.
@@ -18,15 +19,18 @@ const WAIT: Duration = Duration::from_secs(10);
 
 /// A local address that refuses connections, different from the ones returned before in this process.
 fn refused_address() -> String {
-    static USED: Mutex<Vec<u16>> = Mutex::new(Vec::new());
-    loop {
-        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let mut used = USED.lock().unwrap();
-        if !used.contains(&port) {
-            used.push(port);
-            return format!("127.0.0.1:{port}");
-        }
-    }
+    format!("127.0.0.1:{}", free_port())
+}
+
+/// Connects a new endpoint to a listener at the returned address with `properties`, waits for the connection, which
+/// the SDK logs before it makes it, and closes the endpoint.
+fn connect_and_close(properties: &str) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let endpoint = connect(&format!("{address}{properties}"));
+    let _connection = listener.accept().unwrap();
+    endpoint.close_and_await_termination().unwrap();
+    address
 }
 
 /// A new endpoint connecting to `address`, which makes the SDK log the attempts.
@@ -80,9 +84,7 @@ fn child_the_log_goes_to_the_console_without_a_handler() {
     if !is_child() {
         return;
     }
-    let endpoint = connect(&refused_address());
-    thread::sleep(Duration::from_secs(2));
-    endpoint.close().unwrap();
+    connect_and_close("");
 }
 
 #[test]
@@ -102,12 +104,14 @@ fn child_log_records_hide_the_secrets() {
     logging::set_handler(handler).unwrap();
     // `All` passes the Java levels `FINER` and `CONFIG`, at which `connect` logs the whole address.
     logging::set_log_level(LogLevel::All).unwrap();
-    let address = refused_address();
-    let endpoint = connect(&format!("{address}[login=entitle:rusttoken,password=rustsecret]"));
-    let mut records = wait_for(&receiver, &address);
-    thread::sleep(Duration::from_secs(1));
-    endpoint.close().unwrap();
+    let secrets = "[login=entitle:rusttoken,password=rustsecret]";
+    let refused = refused_address();
+    let endpoint = connect(&format!("{refused}{secrets}"));
+    let mut records = wait_for(&receiver, &format!("Failed to connect to {refused}"));
+    endpoint.close_and_await_termination().unwrap();
+    let address = connect_and_close(secrets);
     records.extend(receiver.try_iter());
+    assert!(mention(&records, &address), "{records:#?}");
     // QD logs the token of the `entitle` scheme when the connector starts.
     assert!(mention(&records, "with token: ***"), "{records:#?}");
     for record in &records {
@@ -152,10 +156,7 @@ fn child_handlers_receive_the_log_instead_of_the_console() {
     assert!(!mention(&late, &address), "a replaced handler got {address}");
 
     logging::set_log_level(LogLevel::Off).unwrap();
-    let silent = refused_address();
-    let endpoint = connect(&silent);
-    thread::sleep(Duration::from_secs(1));
-    endpoint.close().unwrap();
+    let silent = connect_and_close("");
     // `All` also passes the Java levels `FINER` and `CONFIG`, which `connect` logs.
     logging::set_log_level(LogLevel::All).unwrap();
     let address = refused_address();
@@ -228,10 +229,7 @@ fn child_a_level_set_before_the_handler_applies_to_it() {
     logging::set_log_level(LogLevel::Off).unwrap();
     let (handler, records) = channel();
     logging::set_handler(handler).unwrap();
-    let silent = refused_address();
-    let endpoint = connect(&silent);
-    thread::sleep(Duration::from_secs(1));
-    endpoint.close().unwrap();
+    let silent = connect_and_close("");
     // `All` also passes the Java levels `FINER` and `CONFIG`, which `connect` logs.
     logging::set_log_level(LogLevel::All).unwrap();
     let address = refused_address();

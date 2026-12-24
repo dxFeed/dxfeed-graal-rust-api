@@ -774,6 +774,7 @@ mod tests {
     use super::super::events::{pack_millis_sequence, pack_time_sequence};
     use super::super::symbols::generate_symbols;
     use super::*;
+    use crate::ports::free_port;
 
     const EPOCH: i64 = 1_700_000_000_123_456_789;
     const SECOND: i64 = 1_000_000_000;
@@ -1004,10 +1005,6 @@ mod tests {
 
     // The tests below run the consumer of the tool against a publisher endpoint of the test process on loopback.
 
-    fn free_port() -> u16 {
-        TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
-    }
-
     fn options(args: &[&str]) -> Options {
         parse(&args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>()).unwrap()
     }
@@ -1186,19 +1183,27 @@ mod tests {
 
     #[test]
     fn a_stop_by_signal_is_reported() {
-        let port = free_port();
-        let address = format!("127.0.0.1:{port}");
-        let options = options(&["c", &address, "-S", "5"]);
+        // A publisher that sends nothing: the system accepts the connection.
+        let publisher = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = publisher.local_addr().unwrap().to_string();
+        let mut options = options(&["c", &address, "-S", "5", "-s", "100ms"]);
+        // With a port the reporter stores the connections in the metrics; `run_consumer` starts no server.
+        options.metrics_port = Some(0);
         let symbols: Symbols = Arc::new(generate_symbols(5));
         let stop = Arc::new(Stop::default());
         let signalled = AtomicBool::new(false);
+        let live = LiveMetrics::for_run(&options, None);
         let outcome = std::thread::scope(|scope| {
             scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(1500));
-                signalled.store(true, Ordering::SeqCst);
+                // The run is on when its reporter has seen the connection. Without one the stop is not a signal.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                let connected = || live.snapshot().connections == [1];
+                while !connected() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                signalled.store(connected(), Ordering::SeqCst);
                 stop.request();
             });
-            let live = LiveMetrics::for_run(&options, None);
             run_consumer(
                 &options,
                 &symbols,
