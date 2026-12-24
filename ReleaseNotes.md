@@ -1,6 +1,17 @@
 ## v2.0.0
 
 * **\[MDAPI-834]\[RUST]** CI: the time limit of the `osx-x64` job is 90 minutes instead of 60.
+* **\[MDAPI-785]\[RUST]** `Symbol`, `PollResult`, `InstrumentProfileField`, `InstrumentProfileType` and `RoundingMode`
+  are `#[non_exhaustive]`, as the other enums: a minor release may add a variant.
+* **\[MDAPI-785]\[RUST]** `dxfeed-graal-sys` no longer declares `dxfg_v4_DXEndpoint_getInstanceWithRole`, which the SDK
+  deprecates.
+
+### For integrators
+
+* Migration from 1.x:
+    * Match the five enums above with a wildcard arm. In a poll loop, treat an unknown `PollResult` as `NoEvents`.
+    * Raw bindings: call `dxfg_v4_DXEndpoint_createWithRole` instead of `dxfg_v4_DXEndpoint_getInstanceWithRole`; it
+      does the same.
 
 ## v1.3.0
 

@@ -566,8 +566,8 @@ fn poll_events(queue: &EventQueue, kind: EventKind, receiver: &mut Receiver, nam
                     }),
                 );
             }
-            Ok(PollResult::NoEvents) => {}
             Ok(PollResult::Closed) => return,
+            Ok(_) => {}
             Err(error) => {
                 shared.delivery_failed(format!("cannot poll the event queue of the endpoint {name}: {error}"));
                 return;

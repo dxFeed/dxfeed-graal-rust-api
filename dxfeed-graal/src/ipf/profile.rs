@@ -311,6 +311,7 @@ macro_rules! standard_fields {
         /// [`Display`](fmt::Display) and [`FromStr`] use the name of the field in the Instrument Profile Format, the
         /// name of the Java constant: `LOCAL_SYMBOL`. The other fields of a profile are custom fields.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[non_exhaustive]
         pub enum InstrumentProfileField {
             $(
                 #[doc = concat!("`", $name, "`: [`InstrumentProfile::", stringify!($field), "`].")]
@@ -562,6 +563,7 @@ macro_rules! profile_types {
         /// [`Display`](fmt::Display) and [`FromStr`] use the name of the Java constant: `MUTUAL_FUND`. The order of
         /// the values is the order of Java's constants.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[non_exhaustive]
         pub enum InstrumentProfileType {
             $($(#[$doc])* $variant,)*
         }
