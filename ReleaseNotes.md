@@ -1,3 +1,7 @@
+## v2.0.0
+
+* **\[MDAPI-834]\[RUST]** CI: the time limit of the `osx-x64` job is 90 minutes instead of 60.
+
 ## v1.3.0
 
 * **\[MDAPI-771]\[RUST]** An endpoint that the SDK fails to close stays open, so that `close` and the drop try
