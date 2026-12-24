@@ -1033,6 +1033,8 @@ builds against the public API.
 - The event types, `InstrumentProfile` and the enums that mirror Java enums are `#[non_exhaustive]`: a minor release
   may add fields and variants as the SDK and the Java API grow. Make an event with `new` and field writes, and match
   these enums with a wildcard arm.
+- The enums `InstrumentProfileField`, `InstrumentProfileType`, `RoundingMode`, `Symbol` and `PollResult` are exhaustive:
+  they get no new variants before the next major release.
 - The feature `experimental` is outside this promise: its items wrap SDK functions that the SDK may change in a minor
   release, so they may change in a minor release of the crate too.
 - Items hidden from the documentation, such as the module `__private`, are not part of the API.
@@ -1169,7 +1171,8 @@ the types.
   `get_indexed_events_promise`
 - [x] [Promise](https://docs.dxfeed.com/dxfeed/api/com/dxfeed/promise/Promise.html) with `when_done`,
   `when_done_async` and `complete`, `Promises::all_of` and `Promises::any_of`; promises created in Rust with
-  `Promise::new` and `Promise::failed`, failed with `complete_exceptionally` and a `JavaExceptionClass`
+  `Promise::new`, `Promise::completed` and `Promise::failed`, failed with `complete_exceptionally` and a
+  `JavaExceptionClass`
 - [x] Async: `Promise` and `AnyOf` are awaited with `.await` on any executor (`IntoFuture`), with `cancel()` on the
   future and `Error::ShutDown` on `system::shutdown()`; the blocking network requests of the history service, the price
   level service and the instrument profile reader have `_async` variants (`RequestFuture`); subscriptions turn into

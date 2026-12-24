@@ -174,6 +174,7 @@ impl fmt::Debug for HistoryEndpoint {
 
 /// The settings of a [`HistoryEndpoint`] (`HistoryEndpoint.Builder`). It builds any number of endpoints.
 #[derive(Clone, Default)]
+#[must_use]
 pub struct HistoryEndpointBuilder {
     address: Option<String>,
     user_name: Option<String>,

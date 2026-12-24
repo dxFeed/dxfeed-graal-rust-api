@@ -57,6 +57,11 @@
   executor; dropping the future drops the result, not the request, and `system::shutdown` makes a pending one ready
   with `Error::ShutDown`. A request keeps its endpoint, client or reader until it ends, so dropping that meanwhile
   does not fail it.
+* **\[MDAPI-783]\[RUST]** `Promise::completed` creates a promise that has completed with an event, a list of events or
+  `()`, and `Promise::await_without_error` waits for a promise without taking its result: a timeout is `false`, not an
+  error. The builders of the history endpoint and of the transactional and market depth models are `#[must_use]`. The
+  docs on stability name the enums that are not `#[non_exhaustive]`: `InstrumentProfileField`, `InstrumentProfileType`,
+  `RoundingMode`, `Symbol` and `PollResult`.
 * **\[MDAPI-817]\[RUST]** Tests: three loopback tests no longer fail now and then. The NetTest and Diagnose tests
   spawn their child processes apart from the probe listeners of their free-port check, which on macOS a child could
   inherit and keep listening; the check also tries the IPv6 wildcard address. The consumer of the NetTest publisher

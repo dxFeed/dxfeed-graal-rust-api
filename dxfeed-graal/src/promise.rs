@@ -29,10 +29,11 @@ const AWAIT_TIMED_OUT: i32 = sys::DXFG_PROMISE_AWAIT_TIMED_OUT as i32;
 /// or a `Vec` of events of [`DXFeed::get_time_series_promise`] and [`DXFeed::get_indexed_events_promise`].
 /// [`Promise::new`] creates one that the application completes, and [`Promise::failed`] one that has failed.
 ///
-/// [`wait`](Self::wait) and [`await_result`](Self::await_result) block for it; [`get_result`](Self::get_result),
-/// [`is_done`](Self::is_done), [`is_cancelled`](Self::is_cancelled) and [`cancel`](Self::cancel) do not block, and
-/// [`when_done`](Self::when_done) runs a closure when it is done. [`Promises`] combines promises. Dropping a promise
-/// does not cancel the request, as in Java. The promise keeps the endpoint of its feed open while it lives.
+/// [`wait`](Self::wait), [`await_without_error`](Self::await_without_error) and [`await_result`](Self::await_result)
+/// block for it; [`get_result`](Self::get_result), [`is_done`](Self::is_done), [`is_cancelled`](Self::is_cancelled)
+/// and [`cancel`](Self::cancel) do not block, and [`when_done`](Self::when_done) runs a closure when it is done.
+/// [`Promises`] combines promises. Dropping a promise does not cancel the request, as in Java. The promise keeps the
+/// endpoint of its feed open while it lives.
 ///
 /// In async code, `promise.await` gives the result without blocking a thread: the promise turns into a
 /// [`PromiseFuture`], which keeps [`cancel`](PromiseFuture::cancel) at hand.
@@ -142,6 +143,26 @@ impl<E: IndexedEvent + EventKind> sealed::Sealed for Vec<E> {
 }
 
 impl<E: LastingEvent + EventKind> Promise<E> {
+    /// Creates a promise that has completed with `event` (`Promise.completed`). The promise keeps no endpoint open.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn main() -> dxfeed_graal::Result<()> {
+    /// use dxfeed_graal::Promise;
+    /// use dxfeed_graal::event::Quote;
+    ///
+    /// let promise = Promise::<Quote>::completed(&Quote::new("AAPL"))?;
+    /// assert_eq!(promise.await_result()?.symbol, "AAPL");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn completed(event: &E) -> Result<Self> {
+        let promise = Self::new()?;
+        promise.complete(event)?;
+        Ok(promise)
+    }
+
     /// Completes the promise with `event` unless it is done, which runs its handlers as [`when_done`](Self::when_done)
     /// describes (`complete`).
     pub fn complete(&self, event: &E) -> Result<()> {
@@ -155,6 +176,13 @@ impl<E: LastingEvent + EventKind> Promise<E> {
 }
 
 impl<E: IndexedEvent + EventKind> Promise<Vec<E>> {
+    /// Creates a promise that has completed with `events` (`Promise.completed`). The promise keeps no endpoint open.
+    pub fn completed(events: &[E]) -> Result<Self> {
+        let promise = Self::new()?;
+        promise.complete(events)?;
+        Ok(promise)
+    }
+
     /// Completes the promise with `events` unless it is done, which runs its handlers as
     /// [`when_done`](Self::when_done) describes (`complete`).
     pub fn complete(&self, events: &[E]) -> Result<()> {
@@ -169,6 +197,13 @@ impl<E: IndexedEvent + EventKind> Promise<Vec<E>> {
 }
 
 impl Promise<()> {
+    /// Creates a promise that has completed (`Promise.completed`). The promise keeps no endpoint open.
+    pub fn completed() -> Result<Self> {
+        let promise = Self::new()?;
+        promise.complete()?;
+        Ok(promise)
+    }
+
     /// Completes the promise unless it is done, which runs its handlers as [`when_done`](Self::when_done) describes
     /// (`complete`).
     pub fn complete(&self) -> Result<()> {
@@ -234,7 +269,7 @@ impl<T: PromiseResult> Promise<T> {
     /// cause. [`get_exception`](Self::get_exception), [`get_result`](Self::get_result),
     /// [`await_result`](Self::await_result) and a zero-timeout [`wait`](Self::wait) return it as [`Error::Java`]; a
     /// [`wait`](Self::wait) with a positive timeout returns a `com.dxfeed.promise.PromiseException` caused by it, as
-    /// Java's `awaitWithoutException` does.
+    /// Java's `await` does.
     ///
     /// A message with a NUL byte returns [`Error::InvalidArgument`].
     #[doc(alias = "completeExceptionally")]
@@ -261,7 +296,8 @@ impl<T: PromiseResult> Promise<T> {
         Ok(Self::without_feed(self.handle.try_clone()?))
     }
 
-    /// Waits at most `timeout` for the result (`Promise.awaitWithoutException`).
+    /// Waits at most `timeout` for the result (`Promise.await(long, TimeUnit)`).
+    /// [`await_without_error`](Self::await_without_error) waits without taking the result.
     ///
     /// Returns [`Error::Timeout`] when the timeout expires: a positive timeout then cancels the promise, as in Java,
     /// while a zero timeout only checks it and leaves it pending. Returns [`Error::Java`] when the promise has
@@ -274,10 +310,48 @@ impl<T: PromiseResult> Promise<T> {
     /// A positive timeout inside an event listener or a [`when_done`](Self::when_done) closure returns
     /// [`Error::InCallback`]: the listener thread delivers the events the promise may be waiting for.
     #[doc(alias = "await")]
-    #[doc(alias = "awaitWithoutException")]
     pub fn wait(&self, timeout: Duration) -> Result<T> {
+        if !self.await_without_error(timeout)? {
+            return Err(Error::Timeout);
+        }
+        self.completed_result()
+    }
+
+    /// Waits at most `timeout` for the promise to complete, for code that goes on after a timeout and does not need
+    /// the result (`Promise.awaitWithoutException`).
+    ///
+    /// Returns `true` when the promise has completed with a result, which [`get_result`](Self::get_result) gives, and
+    /// `false` when the timeout expires. The timeout works as that of [`wait`](Self::wait): a positive one that expires
+    /// cancels the promise, a zero one only checks it. Returns [`Error::Java`] when the promise has completed
+    /// exceptionally or was cancelled, and [`Error::InCallback`] for a positive timeout inside an event listener or a
+    /// [`when_done`](Self::when_done) closure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # fn main() -> dxfeed_graal::Result<()> {
+    /// use std::time::Duration;
+    ///
+    /// use dxfeed_graal::Promise;
+    /// use dxfeed_graal::event::Quote;
+    ///
+    /// let promise = Promise::<Quote>::new()?;
+    /// assert!(!promise.await_without_error(Duration::from_millis(1))?);
+    /// assert!(promise.is_cancelled()?);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[doc(alias = "awaitWithoutException")]
+    pub fn await_without_error(&self, timeout: Duration) -> Result<bool> {
         if timeout.is_zero() {
-            return self.get_result()?.ok_or(Error::Timeout);
+            if !self.is_done()? {
+                return Ok(false);
+            }
+            return if self.has_result()? {
+                Ok(true)
+            } else {
+                Err(self.completion_error()?)
+            };
         }
         if isolate::in_callback() {
             return Err(Error::InCallback);
@@ -291,10 +365,7 @@ impl<T: PromiseResult> Promise<T> {
             timed_out = code == AWAIT_TIMED_OUT;
             if timed_out { 0 } else { code }
         })?;
-        if timed_out {
-            return Err(Error::Timeout);
-        }
-        self.completed_result()
+        Ok(!timed_out)
     }
 
     /// Waits for the result without a time limit (`Promise.await`).
@@ -336,7 +407,12 @@ impl<T: PromiseResult> Promise<T> {
         {
             return Ok(result);
         }
-        Err(Error::Java(self.get_exception()?.unwrap_or_else(JavaException::lost)))
+        Err(self.completion_error()?)
+    }
+
+    /// The exception of a promise that is done without a result.
+    fn completion_error(&self) -> Result<Error> {
+        Ok(Error::Java(self.get_exception()?.unwrap_or_else(JavaException::lost)))
     }
 
     /// Whether the promise has completed with the result (`Promise.hasResult`).
@@ -357,8 +433,8 @@ impl<T: PromiseResult> Promise<T> {
         self.flag(sys::dxfg_v4_Promise_isDone)
     }
 
-    /// Whether the promise was cancelled: by [`cancel`](Self::cancel) or a [`wait`](Self::wait) that timed out
-    /// (`Promise.isCancelled`).
+    /// Whether the promise was cancelled: by [`cancel`](Self::cancel), or by a [`wait`](Self::wait) or an
+    /// [`await_without_error`](Self::await_without_error) that timed out (`Promise.isCancelled`).
     #[doc(alias = "isCancelled")]
     pub fn is_cancelled(&self) -> Result<bool> {
         self.flag(sys::dxfg_v4_Promise_isCancelled)
@@ -404,7 +480,7 @@ impl<T: PromiseResult> Promise<T> {
     /// If the promise is done, the calling thread runs it before this method returns. Otherwise a thread of the
     /// executor of the endpoint runs it for a feed request, also when the promise is cancelled; for a promise of
     /// [`Promises::all_of`] or of [`Promise::new`], the thread that completes or cancels it does, including a
-    /// [`wait`](Self::wait) whose timeout cancels it.
+    /// [`wait`](Self::wait) or an [`await_without_error`](Self::await_without_error) whose timeout cancels it.
     ///
     /// `handler` receives another handle of the promise, which keeps no endpoint open. A panic of `handler` goes to
     /// [`ErrorManager`](crate::ErrorManager); blocking waits inside it return [`Error::InCallback`]. A handler cannot
