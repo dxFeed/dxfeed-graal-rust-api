@@ -76,6 +76,20 @@
   handler is inside it. Each kind of callback has a test with a panicking closure. The tests take their ports from one
   helper outside the ephemeral ranges, and wait for conditions instead of fixed times where the SDK shows one.
 
+### For integrators
+
+* The API only grows. `dxfeed-graal-sys` is 1.3.0+sdk.3.20.0: the bindings of the same dxFeed Graal Native SDK 3.20.0
+  as in 1.2.0. A direct call of `dxfg_v4_DXEndpoint_getInstanceWithRole` now gives a deprecation warning: call
+  `dxfg_v4_DXEndpoint_createWithRole`, which does the same.
+* The text of an `AuthToken` (`Display`, `to_string`) is now a mask such as `Basic ****`. Code that made the HTTP
+  `Authorization` header of it must call `get_http_authorization`.
+* Error texts, log records and connector addresses have `****` in the place of logins, passwords and tokens: code that
+  compares or parses them may need a change.
+* A dependency on `dxfeed-graal` with `default-features = false` no longer downloads the SDK: add the feature
+  `download`, or set `DXFEED_GRAAL_SDK_DIR`.
+* An `EventQueue`, a stream or a listener gets the events of a list also when one of them cannot be copied; the skipped
+  one is reported to `ErrorManager`.
+
 ## v1.2.0
 
 * **\[MDAPI-698]\[RUST]** The Oracle and Oracle G1 variants of the SDK: the environment variable
