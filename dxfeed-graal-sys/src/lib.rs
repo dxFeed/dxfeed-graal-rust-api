@@ -12,7 +12,7 @@
 compile_error!("dxfeed-graal-sys supports only 64-bit targets, as the dxFeed Graal Native SDK does");
 
 /// The version of the dxFeed Graal Native SDK these bindings were generated from and the build script links.
-pub const SDK_VERSION: &str = "3.20.0";
+pub const SDK_VERSION: &str = "3.21.0";
 
 /// The variant of the SDK the build script links, from `DXFEED_GRAAL_SDK_VARIANT`:
 ///

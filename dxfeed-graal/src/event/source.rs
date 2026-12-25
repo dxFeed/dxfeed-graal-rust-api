@@ -274,6 +274,20 @@ impl IndexedEventSource {
     #[allow(non_upper_case_globals)]
     pub const neo: IndexedEventSource = IndexedEventSource::packed(b"neo");
 
+    /// The order source `TSX`.
+    pub const TSX: IndexedEventSource = IndexedEventSource::packed(b"TSX");
+
+    /// The order source `tsx`.
+    #[allow(non_upper_case_globals)]
+    pub const tsx: IndexedEventSource = IndexedEventSource::packed(b"tsx");
+
+    /// The order source `TSXV`.
+    pub const TSXV: IndexedEventSource = IndexedEventSource::packed(b"TSXV");
+
+    /// The order source `tsxv`.
+    #[allow(non_upper_case_globals)]
+    pub const tsxv: IndexedEventSource = IndexedEventSource::packed(b"tsxv");
+
     /// The source of `name`, as Java's `OrderSource.valueOf(String)` finds or creates it: `DEFAULT`, a special source
     /// or one to four ASCII letters and digits.
     ///
@@ -512,6 +526,10 @@ const BUILTIN: &[(IndexedEventSource, u8)] = {
         (S::boss, PUB_ORDER),
         (S::NEO, PUB_ORDER),
         (S::neo, PUB_ORDER),
+        (S::TSX, PUB_ORDER | FULL_ORDER_BOOK),
+        (S::tsx, PUB_ORDER),
+        (S::TSXV, PUB_ORDER | FULL_ORDER_BOOK),
+        (S::tsxv, PUB_ORDER),
     ]
 };
 

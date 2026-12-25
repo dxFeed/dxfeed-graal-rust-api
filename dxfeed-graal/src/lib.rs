@@ -1,8 +1,7 @@
 //! Safe Rust API for dxFeed market data over the dxFeed Graal Native SDK.
 //!
-//! The API follows Semantic Versioning (see [Stability](#stability)). It covers the dxFeed Java API 3.359 (whose public
-//! API is that of 3.358) wherever the SDK exports it; the README lists the Java members that wait for their wrappers or
-//! for new SDK exports.
+//! The API follows Semantic Versioning (see [Stability](#stability)). It covers the dxFeed Java API 3.360
+//! wherever the SDK exports it; the README lists the Java members that are left out or wait for new SDK exports.
 //!
 //! The names follow the dxFeed Java API: [`DXEndpoint`], [`DXFeed`], [`DXFeedSubscription`], [`DXPublisher`], with
 //! methods in snake case: `addEventListener` is [`add_event_listener`](DXFeedSubscription::add_event_listener) and
@@ -241,7 +240,6 @@ pub mod ipf;
 mod isolate;
 mod listener;
 pub mod logging;
-#[cfg(feature = "experimental")]
 mod login_handler;
 pub mod model;
 mod observable;
@@ -278,7 +276,6 @@ pub use error_manager::{ErrorInfo, ErrorManager};
 pub use event::{Event, EventKind, EventRef, EventType, Events, SubscriptionItem};
 pub use executor::{Executor, ManualExecutor};
 pub use feed::DXFeed;
-#[cfg(feature = "experimental")]
 pub use login_handler::{LoginHandler, LoginRequest};
 pub use observable::{Observable, ObservableSubscription, ObservableSubscriptionChangeListener};
 pub use promise::{AnyOf, AnyOfFuture, Promise, PromiseFuture, PromiseResult, Promises};

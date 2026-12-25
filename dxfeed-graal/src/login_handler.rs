@@ -43,8 +43,6 @@ use crate::listener::LoginListener;
 /// connects again, and then fails to log in: keep the handler while the endpoints that use it are open, or connect
 /// them to another address first.
 ///
-/// With the cargo feature `experimental`: the SDK may change login handlers in a minor release.
-///
 /// ```no_run
 /// # fn main() -> dxfeed_graal::Result<()> {
 /// use dxfeed_graal::{AuthToken, DXEndpoint, LoginHandler};

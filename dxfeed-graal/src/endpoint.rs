@@ -137,6 +137,9 @@ impl DXEndpointBuilder {
 
     /// Sets an endpoint property, such as [`DXEndpoint::DXFEED_AGGREGATION_PERIOD_PROPERTY`]; the endpoint ignores
     /// the properties it does not support (`withProperty`): see [`supports_property`](Self::supports_property).
+    ///
+    /// A property that the builder does not set takes its default, for every role, from the system property of the same
+    /// name as of the build (see [`system::set_property`](crate::system::set_property)).
     #[doc(alias = "withProperty")]
     pub fn with_property(mut self, key: &str, value: &str) -> Self {
         self.properties.push((key.to_owned(), value.to_owned()));
@@ -549,9 +552,9 @@ impl DXEndpoint {
     /// Returns the default endpoint of the process with `role` (`DXEndpoint.getInstance(Role)`).
     ///
     /// It is [`get_instance`](Self::get_instance) for [`Role::Feed`]. For another role it is created on the first
-    /// successful call, as [`create_with_role`](Self::create_with_role) does; one with the [`Role::OnDemandFeed`] or
-    /// [`Role::Publisher`] role is configured by the properties file of the role and the system properties as of that
-    /// moment, as in Java. All callers share it and it is never dropped: closing it closes it for the whole process.
+    /// successful call, as [`create_with_role`](Self::create_with_role) does, and configured by the system properties
+    /// as of that moment and, with the [`Role::OnDemandFeed`] or [`Role::Publisher`] role, by the properties file of
+    /// the role, as in Java. All callers share it and it is never dropped: closing it closes it for the whole process.
     #[doc(alias = "getInstance")]
     pub fn get_instance_with_role(role: Role) -> Result<&'static DXEndpoint> {
         // One per role; the SDK has a default endpoint of the feed role only.

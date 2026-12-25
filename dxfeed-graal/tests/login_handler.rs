@@ -1,7 +1,5 @@
-//! Login handlers, with the cargo feature `experimental`: a feed endpoint connects with `[login=callback:<name>]` to
+//! Login handlers: a feed endpoint connects with `[login=callback:<name>]` to
 //! a publisher endpoint on a free loopback port that requires a login (`auth=user:<password>`).
-
-#![cfg(feature = "experimental")]
 
 mod support;
 

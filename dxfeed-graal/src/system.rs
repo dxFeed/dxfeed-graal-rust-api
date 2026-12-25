@@ -134,11 +134,19 @@ pub mod feature {
     /// The tape writer (the module `tape` with the cargo feature `experimental`); the module tells the same without
     /// the isolate. It is experimental in the SDK.
     pub const TAPE_WRITER: &str = "tape_writer";
+    /// The control of a message connector through its handle: start, stop, restart, reconnect and the reconnect delay.
+    pub const MESSAGE_CONNECTOR_CONTROL: &str = "message_connector_control";
+    /// The timeouts of the requests to the ORCS price level service.
+    pub const ORCS_REQUEST_TIMEOUTS: &str = "orcs_request_timeouts";
+    /// The reading of instrument profiles as a promise, with timeouts and a cancel.
+    pub const IPF_READ_PROMISE: &str = "ipf_read_promise";
+    /// The filter of the symbols of an instrument profile source.
+    pub const IPF_SYMBOL_FILTER: &str = "ipf_symbol_filter";
 }
 
 /// The keys of [`get_build_info`] (the `DXFG_V4_BUILD_INFO_` macros).
 pub mod build_info {
-    /// The version of QDS that the library is built with, such as `3.358`.
+    /// The version of QDS that the library is built with, such as `3.360`.
     pub const QD_VERSION: &str = "qd_version";
     /// The vendor and the version of the runtime that the library is built with, such as `GraalVM CE 25.0.1+8.1`.
     pub const VENDOR: &str = "vendor";

@@ -56,7 +56,7 @@ pub const OPTION_LINES: &[&str] = &[
     "                       127.0.0.1, port 0 takes a free port",
     "  -D<key>=<value>      set a system property before the first endpoint is created",
     "                       (dxscheme.nanoTime also goes to the builder of every endpoint, default true;",
-    "                       with a STREAM_* role every property does, as those endpoints do not read them)",
+    "                       with a STREAM_* role every property does)",
     "  -Xmx<size>, -Xms<size>, -Xmn<size>, -Xss<size>",
     "                       the maximum, initial and young generation heap sizes and the thread stack size of the",
     "                       isolate (512m, 1g)",
@@ -262,7 +262,7 @@ impl Options {
     }
 
     /// The value of `dxscheme.nanoTime` for the endpoint builders: the last `-Ddxscheme.nanoTime` of the command line,
-    /// `true` without one. The system property alone does not reach the endpoints of the stream roles.
+    /// `true` without one.
     pub fn nano_time(&self) -> &str {
         self.properties
             .iter()
@@ -277,9 +277,9 @@ impl Options {
     }
 
     /// The `-D` properties for the endpoint builders, in the order of the command line: all of them with a `STREAM_*`
-    /// role, whose endpoints do not read the system properties (QD reads them for `PUBLISHER` and `FEED` only), none
-    /// with the others. `dxscheme.nanoTime` is left out, as [`nano_time`](Self::nano_time) goes to every builder; a
-    /// builder ignores the properties it does not support.
+    /// role, as the specification asks (before QDS 3.360 the endpoints of these roles did not read the system
+    /// properties), none with the others. `dxscheme.nanoTime` is left out, as [`nano_time`](Self::nano_time) goes to
+    /// every builder; a builder ignores the properties it does not support.
     pub fn builder_properties(&self) -> impl Iterator<Item = (&str, &str)> {
         let stream = matches!(self.role(), Role::StreamPublisher | Role::StreamFeed);
         self.properties

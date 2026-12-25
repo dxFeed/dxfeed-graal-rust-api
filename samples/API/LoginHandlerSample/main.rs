@@ -1,15 +1,14 @@
 //! Demonstrates how a login handler gives a connection an auth token whenever the server asks for one, and how the
 //! application renews the token without a restart and without a new address.
 //!
-//! Usage: `cargo run --features experimental --bin LoginHandlerSample -- [local | <address> [<token>]] [<symbol>]
-//! [<seconds>]`
+//! Usage: `cargo run --bin LoginHandlerSample -- [local | <address> [<token>]] [<symbol>] [<seconds>]`
 //!
 //! Without arguments (or with `local`) the sample starts a publisher on a free loopback port that requires a login, so
 //! it runs without a network. The token is the value of an HTTP `Authorization` header, such as `"Bearer <token>"`,
 //! taken from the environment variable `AUTH_TOKEN` or, without it, from `<token>`; the sample never prints it, and it
 //! prints the address with its logins and passwords masked. A token on the command line is visible to the other
 //! processes of the machine and may stay in the shell history: an application gets it from a token service or a
-//! protected file. Login handlers need the cargo feature `experimental`.
+//! protected file.
 
 use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher, Hasher};

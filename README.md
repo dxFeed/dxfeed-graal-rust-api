@@ -13,7 +13,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 [![Release](https://img.shields.io/github/v/release/dxFeed/dxfeed-graal-rust-api?include_prereleases)](https://github.com/dxFeed/dxfeed-graal-rust-api/releases)
 [![Crates.io](https://img.shields.io/crates/v/dxfeed-graal)](https://crates.io/crates/dxfeed-graal)
 [![docs.rs](https://img.shields.io/docsrs/dxfeed-graal)](https://docs.rs/dxfeed-graal)
-![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.20.0-yellow)
+![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.21.0-yellow)
 ![Platform](https://img.shields.io/badge/platform-win--x64%20%7C%20linux--x64%20%7C%20linux--aarch64%20%7C%20osx--x64%20%7C%20osx--aarch64-lightgrey)
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B-blueviolet)
 [![License](https://img.shields.io/badge/license-MPL--2.0-orange)](LICENSE)
@@ -150,6 +150,8 @@ The SDK library needs `libpthread.so.0` and `libz.so.1`.
 | [macOS][macOS] | 10.15+  | x64           |
 | [macOS][macOS] | 11+     | Arm64         |
 
+macOS x64 is deprecated: the next minor version of the SDK, 3.22.0, no longer has it.
+
 [macOS]: https://support.apple.com/macos
 
 ## Installation
@@ -158,7 +160,7 @@ Add the crate from [crates.io](https://crates.io/crates/dxfeed-graal):
 
 ```toml
 [dependencies]
-dxfeed-graal = "1"
+dxfeed-graal = "2"
 ```
 
 The API is documented on [docs.rs](https://docs.rs/dxfeed-graal). `dxfeed-graal-build` deploys the SDK library next to
@@ -166,10 +168,10 @@ the executables of an application (see [Running and Deployment](#running-and-dep
 
 ### Getting the SDK
 
-The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
+The build script of `dxfeed-graal-sys` gets SDK 3.21.0 in one of these ways:
 
 - `DXFEED_GRAAL_SDK_DIR` names an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip` from the
-  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.20.0)). Use it for offline builds. Its
+  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.21.0)). Use it for offline builds. Its
   headers are checked (see below); its library is used as it is.
 - Otherwise the default feature `download` fetches that archive from GitHub over HTTPS and checks its pinned SHA-256.
   The download honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the
@@ -177,13 +179,13 @@ The build script of `dxfeed-graal-sys` gets SDK 3.20.0 in one of these ways:
   attempts in all. The build unpacks the copy of the archive whose digest it has checked, and fails if the archive has
   more than 4096 entries or unpacks to more than 1 GiB.
 - `DXFEED_GRAAL_SDK_CACHE_DIR`, an absolute path, keeps the downloaded archive in that directory, so a clean build or
-  another target directory reuses it instead of downloading 21 MB again. The archive's SHA-256 is checked on every
+  another target directory reuses it instead of downloading up to 38 MB again. The archive's SHA-256 is checked on every
   reuse; one that does not match is downloaded again with a warning. Without the variable nothing is written outside
   the build directory.
 - `DXFEED_GRAAL_SDK_SHA256` replaces the pinned SHA-256 of the archive, with a build warning. It is meant only for
   testing the digest check.
 - To build without the HTTP, TLS and archive crates of the download, turn the default features off:
-  `dxfeed-graal = { version = "1", default-features = false }`. Such a build needs `DXFEED_GRAAL_SDK_DIR` and fails
+  `dxfeed-graal = { version = "2", default-features = false }`. Such a build needs `DXFEED_GRAAL_SDK_DIR` and fails
   without it.
 - `DXFEED_GRAAL_SDK_VARIANT` selects the variant of the archive (see [SDK Variants](#sdk-variants)).
 
@@ -198,17 +200,16 @@ do not depend on the revision.
 The cargo feature `experimental`, off by default, adds the wrappers of the experimental tier of the SDK: the feed
 filters (`feed_filter`), the ready signal of the event queues (`set_ready_signal`) and the event peek of the time
 series transaction models (`with_event_peek`), the connector listener and the connection errors (see
-[Message Connectors](#message-connectors)), the login handlers and the tape writer (`tape`). They may change in a minor
-release of the SDK.
+[Message Connectors](#message-connectors)) and the tape writer (`tape`). They may change in a minor release of the SDK.
 The cargo feature `stream`, off by default, implements the `futures_core::Stream` trait for the event streams (see
 [Async](#async)).
 On docs.rs (`DOCS_RS` set) nothing is downloaded or linked.
 
 ### SDK Variants
 
-The releases of the SDK have, besides the regular archives, variants built by Oracle GraalVM with the `-O3`
-optimization level. The `DXFEED_GRAAL_SDK_VARIANT` environment variable of the build selects the archive that the
-build script downloads:
+The releases of the SDK have, besides the regular archives of GraalVM Community Edition, variants built by Oracle
+GraalVM; all are built at the `-O3` optimization level. The `DXFEED_GRAAL_SDK_VARIANT` environment variable of the build
+selects the archive that the build script downloads:
 
 | Value              | Archive                                               | Targets                                                                                       |
 |--------------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------|
@@ -221,9 +222,8 @@ $env:DXFEED_GRAAL_SDK_VARIANT = "oracle"
 cargo build --release
 ```
 
-- On NetTest of the C++ API (SDK 3.19.0, Windows x64) the `oracle` variant publishes ~20 % more events per second
-  and spends ~20 % less CPU per received event than `ce`, with ~30 % lower latency.
-- The library is larger: `DxFeedGraalNativeSdk.dll` of `oracle` is 94 MB instead of 54 MB.
+- The library of the regular archive is about 94 MB, except on macOS x64 (66 MB). The `compact` archive of the release
+  is the same build at `-O2`, slower and about 55 MB: unpack it and name it in `DXFEED_GRAAL_SDK_DIR`.
 - Each archive is checked against its pinned SHA-256. An unknown value, or a variant without an archive for the
   target, fails the build. A change of the variable makes the build script run again.
 - `DXFEED_GRAAL_SDK_DIR` gives the SDK itself, of any variant: a known variant is ignored then, with a warning; an
@@ -317,8 +317,8 @@ fn main() -> dxfeed_graal::Result<()> {
 <br>
 
 ```
-I 261106 172639.536 [main] QDFactory - Using QDS-3.359, (C) Devexperts
-I 261106 172639.563 [main] QDFactory - Using scheme com.dxfeed.api.impl.DXFeedScheme JFhzUYbcPr_gDabkoYd4_S0tWsvvKpzBmiN2aRCDnkY
+I 261106 172639.536 [main] QDFactory - Using QDS-3.360, (C) Devexperts
+I 261106 172639.563 [main] QDFactory - Using scheme com.dxfeed.api.impl.DXFeedScheme go8987E5IGeW5VXljAoRTRCGnzWjp70qVAWB5H3RCwI
 I 261106 172639.606 [main] MARS - Started JVM self-monitoring
 I 261106 172639.636 [main] MonitoredQDEndpoint - qdrst with collectors [Ticker, Stream, History]
 ...
@@ -437,10 +437,9 @@ fn main() -> dxfeed_graal::Result<()> {
 
 ### Login Handlers
 
-With the cargo feature `experimental`, a `LoginHandler` supplies the tokens of the connections from a closure and
-renews them without a restart, instead of a fixed token in the address (`[login=entitle:<token>]`). An address selects
-the handler with `[login=callback:<name>]`, which `LoginHandler::address` appends; QTP addresses and `dxlink:` addresses
-alike.
+A `LoginHandler` supplies the tokens of the connections from a closure and renews them without a restart, instead of a
+fixed token in the address (`[login=entitle:<token>]`). An address selects the handler with `[login=callback:<name>]`,
+which `LoginHandler::address` appends; QTP addresses and `dxlink:` addresses alike.
 
 The handler keeps a current token: the initial one, the last one given to `set_token`, or the token of the last
 answered request. A new connection and a login request of the server send it without calling the closure. The
@@ -545,7 +544,8 @@ A record is written by calls (`begin_record`, the setters, `end_record`, and `en
 a batch (`write_batch` with `BatchRecord`s); the two ways make the same bytes and mix on a writer. A call that fails
 inside a record makes `end_record` drop that record and return its first error (`write_record` begins a record, runs the
 setters and ends it even after a failed setter); an error of the file is sticky and
-`close` returns it. Compressed and split tapes and the records `Message` and `Configuration` are not supported. The
+`close` returns it. The address takes the options of a QD tape, also for compressed and split tapes. The serialized
+objects of the records `Message` and `Configuration` are not supported. The
 [TapeWriterSample](samples/File/TapeWriterSample/main.rs) writes quotes both ways.
 
 ### System Properties
@@ -571,6 +571,15 @@ ${env:DXFEED_dxfeed.address} = "demo.dxfeed.com:7300"
 
 `system::set_property("dxfeed.address", ...)` sets a property in code. Most properties take effect only when they are
 set before the first endpoint is created.
+
+The endpoints of every role take the defaults of their properties, such as `dxfeed.wildcard.enable`,
+`dxfeed.aggregationPeriod` and `dxscheme.nanoTime`, from the system properties; `DXEndpointBuilder::with_property` sets
+another value for one endpoint.
+
+The system property `scheme` selects the data scheme of the process, which lists the records, their fields and the types
+of the fields: `ext:dxfeed,<file>` puts an XML file of your own over the built-in scheme. It is read once, when the
+first endpoint is created. The file is a path relative to the current directory or a URL; a missing or wrong file fails
+the creation of the endpoint.
 
 `system::set_isolate_arguments` passes options to the Graal isolate of the SDK when it starts, such as the heap size
 (`-Xmx512m`) or the GC log (`-XX:+PrintGC`). `system::get_runtime_statistics()` reads the heap, the garbage
@@ -819,8 +828,8 @@ the buffer of the tape drops its oldest records when the tape falls behind, and 
 target/release/Tools NetTest p "tape:trades.txt[format=text]" -c stream -S 10 --duration 1s -Ddxfeed.wildcard.enable=true
 ```
 
-The endpoints of the roles `STREAM_PUBLISHER` and `STREAM_FEED` do not read the system properties, so with those roles
-the `-D` properties of the command line also go to the builder of every endpoint.
+With the roles `STREAM_PUBLISHER` and `STREAM_FEED` the `-D` properties of the command line also go to the builder of
+every endpoint, as the specification asks.
 
 The SDK archive ships the kit of the specification in `docs/wrapper-guide/nettest/`. Its `monitoring/` has a Prometheus
 configuration and a Grafana dashboard that watch the metrics of a run while it goes: list the `--metrics-port` addresses
@@ -903,7 +912,7 @@ cd samples/API/PrintQuoteEventsSample
 - [x] [LoginHandlerSample](samples/API/LoginHandlerSample/main.rs)
   demonstrates how a login handler gives a connection an auth token whenever the server asks for one, and how to
   renew the token without a restart; without arguments it starts a local publisher that requires a login, so it runs
-  offline (cargo feature `experimental`: `cargo run --features experimental --bin LoginHandlerSample`)
+  offline
 - [x] [PrintQuoteEventsSample](samples/API/PrintQuoteEventsSample/main.rs)
   is a simple demonstration of how to subscribe to the `Quote` event, using the `DXFeed` instance singleton and the
   `dxfeed.system.properties` file
@@ -1050,8 +1059,9 @@ builds against the public API.
 
 ## Current State
 
-The API covers the dxFeed Java API 3.359, whose public API is the same as that of 3.358, wherever the SDK exports it.
-Deprecated Java members are left out, and `PriceLevelService.getCandles` and `PriceLevelCandle` wait for SDK exports.
+The API covers the dxFeed Java API 3.360 wherever the SDK exports it. Deprecated Java members are left out, among them
+`PriceLevelService.getCandles` and `PriceLevelCandle`; `Schedule.verifySchedule` and `Schedule.verifyDefaults` wait for
+SDK exports.
 The few items that the SDK still marks experimental are behind the cargo feature `experimental` (see
 [Other Features](#other-features)) and outside the promise of [Stability](#stability).
 
@@ -1235,10 +1245,11 @@ the types.
 - [x] `close_and_await_termination`, explicit shutdown and clean process exit
 - [x] Isolate arguments (heap size, GC options) and the runtime statistics of the isolate
 - [x] Errors without a caller: `ErrorManager` with a handler and a journal
+- [x] [Login handlers](#login-handlers) (`LoginHandler`): tokens of the connections renewed without a restart
 - [x] Deployment of the SDK library next to executables, a download cache for the SDK archive
 - [x] The [Tools](#tools) binary and the QDS tools of the SDK (`qds::Tools`): the symbol list parser and the
   qds-tools runner
 - [x] With the cargo feature `experimental`: feed filters (`DXFeedFilter`, its builder and its tracker with
   listeners), the ready signal of the event queues (an `eventfd` or a Windows event), the event peek of
-  `TimeSeriesTxModel`, the message connector listener, the last connection errors, the
-  [login handlers](#login-handlers) (`LoginHandler`) and the [tape writer](#tape-writer) (`tape::TapeWriter`)
+  `TimeSeriesTxModel`, the message connector listener, the last connection errors and the [tape writer](#tape-writer)
+  (`tape::TapeWriter`)
