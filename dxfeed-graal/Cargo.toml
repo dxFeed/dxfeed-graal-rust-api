@@ -19,7 +19,7 @@ categories = ["api-bindings", "finance"]
 include = ["/src/**", "/build.rs", "/tests/**", "/LICENSE"]
 
 [dependencies]
-dxfeed-graal-sys = { version = "1.3.0", path = "../dxfeed-graal-sys", default-features = false }
+dxfeed-graal-sys = { version = "2.0.0", path = "../dxfeed-graal-sys", default-features = false }
 futures-core = { version = "0.3.31", optional = true, default-features = false }
 
 [features]
@@ -31,8 +31,8 @@ download = ["dxfeed-graal-sys/download"]
 # through their own next and poll_next.
 stream = ["dep:futures-core"]
 # The experimental tier of the SDK: the feed filters, the ready signal of the event queues, the event peek of the time
-# series transaction models, the message connector listener, the connection errors, the login handlers and the tape
-# writer. They may change in a minor release of the SDK.
+# series transaction models, the message connector listener, the connection errors and the tape writer. They
+# may change in a minor release of the SDK.
 experimental = []
 
 [package.metadata.docs.rs]

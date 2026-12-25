@@ -49,8 +49,16 @@ fn the_scheme_lists_the_records_and_fields_of_qd() {
 
     assert!(TapeRecord::find("Quote&Q").is_some());
 
-    // Message and Configuration carry serialized Java objects: the writer does not write them.
-    assert_eq!(TapeRecord::find("Message"), None);
+    // Message and Configuration carry serialized Java objects.
+    for name in ["Message", "Configuration"] {
+        let record = TapeRecord::find(name).unwrap();
+        assert!(
+            record
+                .fields()
+                .any(|field| field.serial_type() == SerialType::SerialObject),
+            "{name}"
+        );
+    }
     assert_eq!(TapeRecord::find("NoSuchRecord"), None);
     assert_eq!(TapeRecord::find("Qu\0ote"), None);
 
@@ -59,7 +67,7 @@ fn the_scheme_lists_the_records_and_fields_of_qd() {
     assert!(all.contains(&quote) && all.contains(&trade_record()));
     assert!(all.iter().enumerate().all(|(index, record)| record.index() == index));
 
-    for id in [2, 8, 10, 24, 40, 56, 72, 88, 104, 120, 152, 7] {
+    for id in [2, 8, 10, 24, 40, 56, 72, 88, 104, 120, 152, 249, 7] {
         assert_eq!(SerialType::from_id(id).id(), id);
     }
     assert_eq!(SerialType::from_id(7), SerialType::Other(7));
@@ -214,73 +222,12 @@ fn check_bytes_of_qd(options: &str, name: &str) {
     let actual = std::fs::read(&file).unwrap();
     let _ = std::fs::remove_file(&qd_file);
     let _ = std::fs::remove_file(&file);
-    assert_same_tape(&actual, &expected);
-}
-
-/// Asserts that the tape of the writer has the bytes of the tape of QD. On some builds of the SDK, QD names the
-/// versions of its other modules after its own in the header (`QDS-3.359+file-UNKNOWN`), and the writer names only its
-/// own; then the tapes have the same bytes after the version and differ in front of it only in the lengths of a binary
-/// header and their encodings.
-fn assert_same_tape(actual: &[u8], expected: &[u8]) {
-    if actual == expected {
-        return;
-    }
-    let shown = || {
-        format!(
-            "\n  writer: {:?}\n      QD: {:?}",
-            String::from_utf8_lossy(actual),
-            String::from_utf8_lossy(expected)
-        )
-    };
-    let version = tape::qd_version().as_bytes();
-    let find = |bytes: &[u8]| bytes.windows(version.len()).position(|window| window == version);
-    let (Some(at), Some(qd_at)) = (find(actual), find(expected)) else {
-        panic!("a tape does not name the version of QD:{}", shown());
-    };
-    let tail = &actual[at + version.len()..];
-    let qd_rest = &expected[qd_at + version.len()..];
     assert!(
-        qd_rest.ends_with(tail),
-        "the tapes differ after the version:{}",
-        shown()
+        actual == expected,
+        "\n  writer: {:?}\n      QD: {:?}",
+        String::from_utf8_lossy(&actual),
+        String::from_utf8_lossy(&expected)
     );
-    let suffix = &qd_rest[..qd_rest.len() - tail.len()];
-    assert!(
-        suffix.first() == Some(&b'+') && suffix.iter().all(|&b| b.is_ascii_graphic()),
-        "the tapes differ in more than the modules of the version of QD:{}",
-        shown()
-    );
-    // In front of the version: the same bytes from the magic DXP3 on. A binary tape has the length of the version just
-    // in front of it, and the length of the header message and its type in front of the magic; the lengths may differ
-    // and so may their encodings.
-    let (head, qd_head) = (&actual[..at], &expected[..qd_at]);
-    let differ = || {
-        format!(
-            "the headers differ in front of the version:\n  writer: {head:02X?}\n      QD: {qd_head:02X?}{}",
-            shown()
-        )
-    };
-    let magic = |bytes: &[u8]| bytes.windows(4).position(|window| window == b"DXP3");
-    let (Some(magic_at), Some(qd_magic_at)) = (magic(head), magic(qd_head)) else {
-        panic!("{}", differ());
-    };
-    let binary = head.last() != Some(&b'=');
-    let version_length = usize::from(binary);
-    assert!(
-        head[magic_at..head.len() - version_length] == qd_head[qd_magic_at..qd_head.len() - version_length],
-        "{}",
-        differ()
-    );
-    if binary {
-        // The type of the message, the last byte in front of the magic.
-        assert!(
-            magic_at > 0 && qd_magic_at > 0 && head[magic_at - 1] == qd_head[qd_magic_at - 1],
-            "{}",
-            differ()
-        );
-    } else {
-        assert!(head[..magic_at] == qd_head[..qd_magic_at], "{}", differ());
-    }
 }
 
 #[test]
@@ -304,9 +251,20 @@ fn records_of_text_tape(file: &Path) -> Vec<String> {
 }
 
 #[test]
+fn an_extension_compresses_the_tape() {
+    let file = temp_file("quotes.qds.gz");
+    let mut writer = TapeWriter::open(&file.display().to_string()).unwrap();
+    write_quote_and_trade(&mut writer, 0);
+    writer.close().unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    let _ = std::fs::remove_file(&file);
+    assert!(bytes.starts_with(&[0x1F, 0x8B]), "{bytes:02X?}");
+}
+
+#[test]
 fn an_address_that_the_writer_does_not_support_fails_to_open() {
     let file = temp_file("bad.qds");
-    for options in ["[format=foo]", "[unknown=1]", ".gz"] {
+    for options in ["[format=foo]", "[unknown=1]", "[compression=foo]", "~"] {
         let error = tape_error(TapeWriter::open(&format!("{}{options}", file.display())));
         assert_eq!(error.code(), TapeErrorCode::Open, "{options}: {error}");
         assert!(!error.message().is_empty(), "{options}");

@@ -27,6 +27,10 @@ fn every_feature_of_the_headers_is_supported() {
         system::feature::MESSAGE_CONNECTOR_IO_STATISTICS,
         system::feature::BUILD_INFO,
         system::feature::TAPE_WRITER,
+        system::feature::MESSAGE_CONNECTOR_CONTROL,
+        system::feature::ORCS_REQUEST_TIMEOUTS,
+        system::feature::IPF_READ_PROMISE,
+        system::feature::IPF_SYMBOL_FILTER,
     ] {
         assert!(system::is_feature_supported(name).unwrap(), "{name}");
     }
@@ -82,6 +86,22 @@ fn the_feature_names_are_those_of_the_headers() {
     assert_eq!(
         system::feature::TAPE_WRITER,
         name(dxfeed_graal_sys::DXFG_V4_FEATURE_TAPE_WRITER)
+    );
+    assert_eq!(
+        system::feature::MESSAGE_CONNECTOR_CONTROL,
+        name(dxfeed_graal_sys::DXFG_V4_FEATURE_MESSAGE_CONNECTOR_CONTROL)
+    );
+    assert_eq!(
+        system::feature::ORCS_REQUEST_TIMEOUTS,
+        name(dxfeed_graal_sys::DXFG_V4_FEATURE_ORCS_REQUEST_TIMEOUTS)
+    );
+    assert_eq!(
+        system::feature::IPF_READ_PROMISE,
+        name(dxfeed_graal_sys::DXFG_V4_FEATURE_IPF_READ_PROMISE)
+    );
+    assert_eq!(
+        system::feature::IPF_SYMBOL_FILTER,
+        name(dxfeed_graal_sys::DXFG_V4_FEATURE_IPF_SYMBOL_FILTER)
     );
     assert_eq!(
         system::build_info::QD_VERSION,

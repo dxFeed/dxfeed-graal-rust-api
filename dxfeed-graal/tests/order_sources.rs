@@ -19,7 +19,7 @@ fn publishable_follows_the_java_table() {
     // The declarations of Java's `OrderSource` with `PUB_ORDER`, in order.
     let java = "DEFAULT NTV ntv NFX ESPD XNFI ICE ISE DEA DEX dex BYX BZX bzx BATE CHIX CEUX BXTR IST BI20 ABE FAIR GLBX \
                 glbx ERIS XEUR xeur CFE C2OX SMFE smfe iex MEMX memx OCEA ocea pink ARCA arca CEDX cedx IGC igc EDX \
-                edx NUAM nuam MOON moon OTCM otcm BOSS boss NEO neo";
+                edx NUAM nuam MOON moon OTCM otcm BOSS boss NEO neo TSX tsx TSXV tsxv";
     assert_eq!(publishable(EventType::Order), java.split(' ').collect::<Vec<_>>());
     assert_eq!(publishable(EventType::AnalyticOrder), ["DEFAULT", "GLBX"]);
     assert_eq!(publishable(EventType::OtcMarketsOrder), ["DEFAULT", "pink"]);
@@ -29,7 +29,10 @@ fn publishable_follows_the_java_table() {
         publishable(EventType::OrderImbalance),
         ["DEFAULT", "NTV", "ARCA", "NUAM"]
     );
-    assert_eq!(names(&OrderSource::full_order_book()), ["DEFAULT", "NTV", "NUAM"]);
+    assert_eq!(
+        names(&OrderSource::full_order_book()),
+        ["DEFAULT", "NTV", "NUAM", "TSX", "TSXV"]
+    );
 
     for event_type in [EventType::Quote, EventType::Candle, EventType::TimeAndSale] {
         assert!(matches!(

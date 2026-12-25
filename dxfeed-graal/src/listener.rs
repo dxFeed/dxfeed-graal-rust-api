@@ -20,7 +20,6 @@ use crate::event::{Events, IndexedEventSource};
 use crate::handle::{Handle, SdkHandle};
 use crate::ipf::live::{ConnectionState, UpdateIterator};
 use crate::isolate::{self, CallbackScope};
-#[cfg(feature = "experimental")]
 use crate::login_handler::LoginRequest;
 use crate::observable::ObservableSubscriptionChangeListener;
 use crate::ondemand::PropertyValue;
@@ -69,7 +68,6 @@ pub(crate) type PeekClosure = dyn FnMut(EventRef<'_>) + Send;
 pub(crate) type ConnectorClosure = dyn FnMut(MessageConnector) + Send;
 
 /// The closure of a login handler: it gets the request and the reason of the server.
-#[cfg(feature = "experimental")]
 pub(crate) type LoginClosure = dyn FnMut(LoginRequest, &str) + Send;
 
 /// A listener of a subscription.
@@ -111,7 +109,6 @@ pub(crate) type FilterListener = Listener<sys::dxfg_v4_feed_filter_listener_t, F
 pub(crate) type ConnectorListener = Listener<sys::dxfg_v4_message_connector_listener_t, ConnectorClosure>;
 
 /// A login handler: the SDK calls it like a listener.
-#[cfg(feature = "experimental")]
 pub(crate) type LoginListener = Listener<sys::dxfg_v4_login_handler_t, LoginClosure>;
 
 /// The change listeners of a subscription.
@@ -298,7 +295,6 @@ impl ConnectorListener {
     }
 }
 
-#[cfg(feature = "experimental")]
 impl LoginListener {
     /// Creates the login handler `name` with the initial token `token`, NULL for none, which stays the caller's.
     pub(crate) fn new(
@@ -798,7 +794,6 @@ unsafe extern "C" fn connector_trampoline(
     };
 }
 
-#[cfg(feature = "experimental")]
 unsafe extern "C" fn login_trampoline(
     thread: *mut sys::graal_isolatethread_t,
     request: *mut sys::dxfg_v4_login_request_t,

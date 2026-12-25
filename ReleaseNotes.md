@@ -1,17 +1,42 @@
 ## v2.0.0
 
+* **\[MDAPI-828]\[RUST]** Migrated to dxFeed Graal Native SDK 3.21.0 (QDS 3.360):
+    * The endpoints of the roles `STREAM_FEED`, `STREAM_PUBLISHER` and `LOCAL_HUB` take the defaults of their
+      properties from the system properties, as the endpoints of the other roles do.
+    * New order sources `IndexedEventSource::TSX`, `tsx`, `TSXV` and `tsxv`.
+    * `LoginHandler` and `LoginRequest` are stable and no longer need the cargo feature `experimental`.
+    * `DXFeedSubscription::get_symbols` and `get_decorated_symbols` no longer corrupt the heap when another thread
+      changes the symbols of the subscription at the same time.
+    * The SDK masks the passwords and tokens of the addresses in the texts of its exceptions and in the records it
+      gives to a logging handler. Its own log on the console or in `log.file` is not covered.
+    * The library is built at `-O3`: it publishes and receives events with less CPU, and has about 94 MB instead of 55
+      MB (macOS x64 stays at 66 MB). The README tells how to use the smaller `compact` archive.
+    * The tape writer (cargo feature `experimental`) takes the options of compressed and split tapes, time files and
+      the message type of a tape, and has the records `Message` and `Configuration`; `SerialType::SerialObject` is the
+      type of their objects.
+    * New names in `system::feature`: `MESSAGE_CONNECTOR_CONTROL`, `ORCS_REQUEST_TIMEOUTS`, `IPF_READ_PROMISE` and
+      `IPF_SYMBOL_FILTER`. The safe API does not wrap these features yet.
+* **\[MDAPI-828]\[RUST]** **Deprecated:** macOS x64. SDK 3.22.0 no longer has it, and the release of this API on that
+  SDK will not have it either.
 * **\[MDAPI-834]\[RUST]** CI: the time limit of the `osx-x64` job is 90 minutes instead of 60.
 * **\[MDAPI-785]\[RUST]** `Symbol`, `PollResult`, `InstrumentProfileField`, `InstrumentProfileType` and `RoundingMode`
   are `#[non_exhaustive]`, as the other enums: a minor release may add a variant.
-* **\[MDAPI-785]\[RUST]** `dxfeed-graal-sys` no longer declares `dxfg_v4_DXEndpoint_getInstanceWithRole`, which the SDK
-  deprecates.
+* **\[MDAPI-785]\[RUST]** `dxfeed-graal-sys` no longer declares the functions that the SDK deprecates:
+  `dxfg_v4_DXEndpoint_getInstanceWithRole` and the tape functions `dxfg_v4_tape_*`.
 
 ### For integrators
 
 * Migration from 1.x:
     * Match the five enums above with a wildcard arm. In a poll loop, treat an unknown `PollResult` as `NoEvents`.
     * Raw bindings: call `dxfg_v4_DXEndpoint_createWithRole` instead of `dxfg_v4_DXEndpoint_getInstanceWithRole`; it
-      does the same.
+      does the same. Call the `dxfg_v4_qtp_*` twins of the `dxfg_v4_tape_*` functions, with the types and the
+      constants of the same prefix.
+    * A system property such as `dxfeed.wildcard.enable` or `dxscheme.nanoTime` now applies to the endpoints of the
+      roles `STREAM_FEED`, `STREAM_PUBLISHER` and `LOCAL_HUB` too. To keep such an endpoint without it, set the opposite
+      value with `DXEndpointBuilder::with_property`, which takes precedence.
+    * Remove the feature `experimental` from the dependency if only `LoginHandler` needed it.
+    * Look up a record of the tape writer by name (`TapeRecord::find`) instead of keeping its `index()`: the numbers
+      changed. Skip `Message` and `Configuration` when you write all the records into a text tape.
 
 ## v1.3.0
 
