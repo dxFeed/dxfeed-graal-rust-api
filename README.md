@@ -13,7 +13,7 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 [![Release](https://img.shields.io/github/v/release/dxFeed/dxfeed-graal-rust-api?include_prereleases)](https://github.com/dxFeed/dxfeed-graal-rust-api/releases)
 [![Crates.io](https://img.shields.io/crates/v/dxfeed-graal)](https://crates.io/crates/dxfeed-graal)
 [![docs.rs](https://img.shields.io/docsrs/dxfeed-graal)](https://docs.rs/dxfeed-graal)
-![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.21.0-yellow)
+![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.21.1-yellow)
 ![Platform](https://img.shields.io/badge/platform-win--x64%20%7C%20linux--x64%20%7C%20linux--aarch64%20%7C%20osx--x64%20%7C%20osx--aarch64-lightgrey)
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B-blueviolet)
 [![License](https://img.shields.io/badge/license-MPL--2.0-orange)](LICENSE)
@@ -168,10 +168,10 @@ the executables of an application (see [Running and Deployment](#running-and-dep
 
 ### Getting the SDK
 
-The build script of `dxfeed-graal-sys` gets SDK 3.21.0 in one of these ways:
+The build script of `dxfeed-graal-sys` gets SDK 3.21.1 in one of these ways:
 
 - `DXFEED_GRAAL_SDK_DIR` names an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip` from the
-  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.21.0)). Use it for offline builds. Its
+  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.21.1)). Use it for offline builds. Its
   headers are checked (see below); its library is used as it is.
 - Otherwise the default feature `download` fetches that archive from GitHub over HTTPS and checks its pinned SHA-256.
   The download honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the

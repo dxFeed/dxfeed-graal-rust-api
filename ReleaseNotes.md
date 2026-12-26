@@ -1,6 +1,6 @@
 ## v2.0.0
 
-* **\[MDAPI-828]\[RUST]** Migrated to dxFeed Graal Native SDK 3.21.0 (QDS 3.360):
+* **\[MDAPI-828]\[RUST]** Migrated to dxFeed Graal Native SDK 3.21.1 (QDS 3.360):
     * The endpoints of the roles `STREAM_FEED`, `STREAM_PUBLISHER` and `LOCAL_HUB` take the defaults of their
       properties from the system properties, as the endpoints of the other roles do.
     * New order sources `IndexedEventSource::TSX`, `tsx`, `TSXV` and `tsxv`.
