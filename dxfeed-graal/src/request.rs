@@ -1,4 +1,4 @@
-//! The future of a blocking network request that runs on a thread of its own.
+//! The future of a network request.
 
 use std::any::Any;
 use std::fmt;
@@ -8,31 +8,45 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 use std::thread;
+use std::time::Duration;
 
+use dxfeed_graal_sys as sys;
+
+use crate::Promise;
 use crate::error::{Error, Result};
+use crate::handle::Handle;
+use crate::isolate::{self, call};
 use crate::terminate::{self, Terminate};
 
-/// The future of a network request that blocks a thread in the SDK, such as
+/// The future of a network request, such as
 /// [`HistoryEndpoint::get_time_series_async`](crate::history::HistoryEndpoint::get_time_series_async): the request runs
-/// on a thread of its own, and the future becomes ready with its result.
+/// on another thread, and the future becomes ready with its result.
 ///
-/// - The request keeps what it needs from the object that started it, so dropping or closing that object afterwards
-///   does not invalidate it; closing a [`PriceLevelService`](crate::orcs::PriceLevelService) still fails its pending
-///   requests, as it fails any request.
-/// - Dropping the future does not stop the request, which the SDK cannot interrupt: its thread finishes it and drops
-///   the result. An async timeout is a timer of the runtime that drops the future when it fires.
-/// - Each request holds its thread until the SDK returns, also when its future is dropped, so retries against a server
-///   that does not answer add threads; the requests of one `HistoryEndpoint` run one at a time.
-/// - [`system::shutdown`](crate::system::shutdown) makes a pending future ready with [`Error::ShutDown`]. A request
-///   made later is ready with it at once and is not sent.
+/// The request starts at once, before the first poll. It keeps what it needs from the object that started it, so
+/// dropping that object afterwards does not fail it. What a drop of the future does depends on the request:
+///
+/// - The requests of a [`HistoryEndpoint`](crate::history::HistoryEndpoint) and the reads of an
+///   [`InstrumentProfileReader`](crate::ipf::InstrumentProfileReader) have timeouts and run on threads of the SDK, by
+///   default at most 16 of each at once in the process; further ones wait for a free thread. Dropping the future
+///   cancels the request without blocking: it closes the connection and frees the thread. A request that still
+///   resolves the host name or connects ends when that step ends, by the connect timeout at the latest.
+/// - The requests of a [`PriceLevelService`](crate::orcs::PriceLevelService) run on threads of their own, which the
+///   SDK cannot interrupt. Dropping the future drops the result, and the thread stays until the request ends: by its
+///   answer, by a timeout of the service or by [`close`](crate::orcs::PriceLevelService::close).
+///
+/// So an async timeout of a whole request is a timer of the runtime that drops the future when it fires.
+/// [`system::shutdown`](crate::system::shutdown) makes a pending future ready with [`Error::ShutDown`]; a request made
+/// later is ready with it at once and is not sent.
 ///
 /// It works on any executor and needs no cargo feature. Polling after the future gave its result panics, and so does
 /// polling the future of a request that panicked, with the payload of that panic.
-#[must_use = "futures do nothing unless polled"]
+#[must_use = "dropping the future cancels the request or loses its result"]
 pub struct RequestFuture<T> {
     shared: Arc<Shared<T>>,
     /// Whether the future gave its result.
     taken: bool,
+    /// The promise of a request that the SDK can cancel.
+    promise: Option<Handle<sys::dxfg_v4_promise_t>>,
 }
 
 /// The state of a request, shared by its future, its thread and the shutdown registry.
@@ -52,6 +66,15 @@ enum Outcome<T> {
 }
 
 impl<T> Shared<T> {
+    fn new() -> Arc<Self> {
+        Arc::new(Shared {
+            state: Mutex::new(State {
+                outcome: None,
+                waker: None,
+            }),
+        })
+    }
+
     /// Sets the outcome unless there is one, and wakes the task after the lock is released.
     fn finish(&self, outcome: Outcome<T>) {
         let waker = {
@@ -77,31 +100,81 @@ impl<T: Send> Terminate for Shared<T> {
 impl<T: Send + 'static> RequestFuture<T> {
     /// Runs `request` on a new thread; a thread that cannot be started is an [`Error::Io`] of the future.
     pub(crate) fn spawn(request: impl FnOnce() -> Result<T> + Send + 'static) -> Self {
-        let shared = Arc::new(Shared {
-            state: Mutex::new(State {
-                outcome: None,
-                waker: None,
-            }),
-        });
-        terminate::register(&shared);
-        if crate::lock(&shared.state).outcome.is_some() {
-            // Made after shutdown: the future is ready with `ShutDown`, and the request is not sent.
-            return RequestFuture { shared, taken: false };
-        }
+        let (future, shared) = match RequestFuture::register() {
+            Ok(registered) => registered,
+            Err(ended) => return ended,
+        };
         let worker = shared.clone();
         let spawned = thread::Builder::new()
             .name("dxfeed-graal-request".into())
-            .spawn(move || {
-                let outcome = match panic::catch_unwind(AssertUnwindSafe(request)) {
-                    Ok(result) => Outcome::Done(result),
-                    Err(payload) => Outcome::Panicked(payload),
-                };
-                worker.finish(outcome);
-            });
+            .spawn(move || worker.finish(outcome_of(request)));
         if let Err(e) = spawned {
             shared.finish(Outcome::Done(Err(Error::Io(Arc::new(e)))));
         }
-        RequestFuture { shared, taken: false }
+        future
+    }
+
+    /// Starts a request of the SDK that gives a promise. `take` reads the result of the completed promise, on the
+    /// thread that completes it. An error of `start` is the result of the future.
+    pub(crate) fn from_promise(
+        start: impl FnOnce() -> Result<Handle<sys::dxfg_v4_promise_t>>,
+        take: impl FnOnce(*mut sys::dxfg_v4_promise_t) -> Result<T> + Send + 'static,
+    ) -> Self {
+        let (mut future, shared) = match RequestFuture::register() {
+            Ok(registered) => registered,
+            Err(ended) => return ended,
+        };
+        let worker = shared.clone();
+        let started = start().and_then(|handle| {
+            let promise = Promise::<()>::without_feed(handle);
+            let added = promise.when_done(move |promise| {
+                worker.finish(outcome_of(|| match promise.get_result() {
+                    Ok(_) => take(promise.as_promise()),
+                    // The SDK cancels the requests in flight before the shutdown ends their futures.
+                    Err(_) if isolate::shut_down() => Err(Error::ShutDown),
+                    Err(error) => Err(error),
+                }));
+            });
+            if added.is_err() {
+                crate::error_manager::report_release("RequestFuture", promise.cancel());
+            }
+            added.map(|()| promise.into_handle())
+        });
+        match started {
+            Ok(handle) => future.promise = Some(handle),
+            Err(error) => shared.finish(Outcome::Done(Err(error))),
+        }
+        future
+    }
+
+    /// A pending future registered for shutdown, with its state; `Err` has a future that is ready with
+    /// [`Error::ShutDown`], as shutdown has begun and nothing may be sent.
+    fn register() -> std::result::Result<(Self, Arc<Shared<T>>), Self> {
+        let shared = Shared::new();
+        terminate::register(&shared);
+        let future = RequestFuture {
+            shared: shared.clone(),
+            taken: false,
+            promise: None,
+        };
+        if future.is_done() {
+            Err(future)
+        } else {
+            Ok((future, shared))
+        }
+    }
+}
+
+/// A timeout of the SDK in whole milliseconds, rounded up, where 0 means no timeout; one over 24 days is 24 days.
+pub(crate) fn timeout_millis(timeout: Duration) -> i32 {
+    i32::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(i32::MAX)
+}
+
+/// Runs `request` and catches its panic.
+fn outcome_of<T>(request: impl FnOnce() -> Result<T>) -> Outcome<T> {
+    match panic::catch_unwind(AssertUnwindSafe(request)) {
+        Ok(result) => Outcome::Done(result),
+        Err(payload) => Outcome::Panicked(payload),
     }
 }
 
@@ -148,9 +221,22 @@ impl<T> Future for RequestFuture<T> {
 
 impl<T> Drop for RequestFuture<T> {
     fn drop(&mut self) {
-        // The thread of a pending request keeps the state until the request ends: drop the waker now.
-        let waker = crate::lock(&self.shared.state).waker.take();
+        // A pending request keeps the state until it ends: drop the waker now.
+        let (waker, pending) = {
+            let mut state = crate::lock(&self.shared.state);
+            (state.waker.take(), !self.taken && state.outcome.is_none())
+        };
         drop(waker);
+        if pending
+            && let Some(promise) = &self.promise
+            && !isolate::exiting()
+        {
+            let p = promise.as_ptr();
+            // Outside the lock: the cancel runs the handler of the promise on this thread, which sets the outcome.
+            // SAFETY: the promise is live.
+            let cancelled = call(|t| unsafe { sys::dxfg_v4_Promise_cancel(t, p) });
+            crate::error_manager::report_release("RequestFuture", cancelled);
+        }
     }
 }
 

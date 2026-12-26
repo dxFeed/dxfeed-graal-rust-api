@@ -3,13 +3,16 @@
 mod support;
 
 use std::cell::RefCell;
+use std::time::{Duration, Instant};
 
 use dxfeed_graal::__private::live_handles;
 use dxfeed_graal::event::{Order, Quote, TimeAndSale};
+use dxfeed_graal::history::HistoryEndpoint;
 use dxfeed_graal::model::{IndexedTxModel, TimeSeriesTxModel};
 use dxfeed_graal::schedule::Schedule;
 use dxfeed_graal::{DXEndpoint, DXFeedSubscription, Role};
 use support::ports::free_port;
+use support::{SilentServer, block_on};
 
 thread_local! {
     static KEPT: RefCell<Option<DXEndpoint>> = const { RefCell::new(None) };
@@ -141,7 +144,7 @@ fn handles_are_released() {
             })
             .unwrap();
         endpoint.connect(&format!("127.0.0.1:{port}")).unwrap();
-        assert_eq!(calls.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
+        assert_eq!(calls.recv_timeout(Duration::from_secs(20)), Ok(true));
         drop(endpoint);
         assert_eq!(live_handles(), before);
     }
@@ -152,6 +155,24 @@ fn handles_are_released() {
             .with_listener(|_, _, _| {})
             .build();
         assert!(result.is_err());
+    }
+    assert_eq!(live_handles(), before);
+
+    // A failed request and a dropped one release their promises, the handler of the promise its own handle too.
+    {
+        let server = SilentServer::new(1);
+        let endpoint = |address: &str| HistoryEndpoint::new_builder().with_address(address).build().unwrap();
+        let failed = endpoint("http://127.0.0.1:1").get_time_series_async::<TimeAndSale>("IBM", 0, 1);
+        assert!(block_on(failed).is_err());
+        let held = endpoint(&server.address).get_time_series_async::<TimeAndSale>("IBM", 0, 1);
+        server.requested.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(live_handles() > before);
+        drop(held);
+    }
+    // The thread of the failed request wakes the future before it releases its handle.
+    let start = Instant::now();
+    while live_handles() != before && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(1));
     }
     assert_eq!(live_handles(), before);
     // The SDK still works after that.

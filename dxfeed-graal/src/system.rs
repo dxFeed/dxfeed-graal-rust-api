@@ -137,9 +137,12 @@ pub mod feature {
     /// The control of a message connector: start, stop, restart, reconnect and the reconnect delay
     /// ([`MessageConnector::start`](crate::MessageConnector::start) and others).
     pub const MESSAGE_CONNECTOR_CONTROL: &str = "message_connector_control";
-    /// The timeouts of the requests to the ORCS price level service.
+    /// The timeouts of the requests to the ORCS price level service
+    /// ([`set_request_sending_timeout`](crate::orcs::PriceLevelService::set_request_sending_timeout) and
+    /// [`set_request_running_timeout`](crate::orcs::PriceLevelService::set_request_running_timeout)).
     pub const ORCS_REQUEST_TIMEOUTS: &str = "orcs_request_timeouts";
-    /// The reading of instrument profiles as a promise, with timeouts and a cancel.
+    /// The reading of instrument profiles as a promise, with timeouts and a cancel: the `_async` reads of
+    /// [`InstrumentProfileReader`](crate::ipf::InstrumentProfileReader).
     pub const IPF_READ_PROMISE: &str = "ipf_read_promise";
     /// The filter of the symbols of an instrument profile source: [`IpfSymbolFilter`](crate::ipf::IpfSymbolFilter).
     pub const IPF_SYMBOL_FILTER: &str = "ipf_symbol_filter";
@@ -308,7 +311,8 @@ pub fn is_feature_supported(name: &str) -> Result<bool> {
 /// then closes all endpoints and waits for their termination. It also closes all event queues, also those created
 /// later, which ends their polls, and makes the pending futures of promises and of async network requests
 /// ([`RequestFuture`](crate::RequestFuture)) ready with [`Error::ShutDown`], also those created later; the promises
-/// themselves stay pending, and the pending requests run on (later ones are not sent). The
+/// of feed requests themselves stay pending. The pending async requests of the history service and reads of instrument
+/// profiles are cancelled, those of the price level service run on, and later ones are not sent. The
 /// [event streams](crate::EventStream) end after their buffered events. It cannot be undone.
 ///
 /// It is an advanced function with no counterpart in the other dxFeed APIs, for an orderly stop of everything at once.

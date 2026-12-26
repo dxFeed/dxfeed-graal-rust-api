@@ -655,8 +655,8 @@ let quote = feed.get_last_event_promise::<Quote>("AAPL")?.await?;
   until it is cancelled.
 - `system::shutdown()` makes the pending futures ready with `Error::ShutDown`.
 
-The requests that block a thread for a network round trip have `_async` variants, which run the request on a thread
-of its own and return a `RequestFuture`: `HistoryEndpoint::get_time_series_async`, the `get_orders_async`,
+The requests that block a thread for a network round trip have `_async` variants, which run the request on another
+thread and return a `RequestFuture`: `HistoryEndpoint::get_time_series_async`, the `get_orders_async`,
 `get_quotes_async` and `get_auth_order_source_async` of `PriceLevelService`, and the `read_from_file_async` reads of
 `InstrumentProfileReader` (also `_with_credentials` and `_with_token`).
 
@@ -664,11 +664,18 @@ of its own and return a `RequestFuture`: `HistoryEndpoint::get_time_series_async
 let candles = endpoint.get_time_series_async::<Candle>("IBM{=h}", from, to).await?;
 ```
 
-- The SDK cannot interrupt such a request: dropping the future drops the result while the thread finishes the
-  request, so a timeout is a timer of the runtime that drops the future. Each request holds its thread until the SDK
-  returns, so retries against a server that does not answer add threads.
-- A request keeps its endpoint, client or reader until it ends: dropping that meanwhile does not fail it, while
-  `PriceLevelService::close` does. The requests of one `HistoryEndpoint` run one at a time.
+- Dropping the future of a history request or of a profile read cancels it: its connection is closed and its thread is
+  free. So a timeout of the whole request is a timer of the runtime that drops the future.
+- `HistoryEndpointBuilder::with_connect_timeout` and `with_read_timeout` limit the wait for a history service that does
+  not answer, `InstrumentProfileReader::with_async_timeouts` does so for the async reads of profiles. The defaults are
+  30 and 60 seconds.
+- The history requests of all endpoints share a pool of the SDK with at most 16 threads, unless
+  `HistoryEndpointBuilder::with_executor` gives an executor; the reads of profiles have 16 threads too. Further requests
+  wait for a free thread.
+- The SDK cannot interrupt a request of `PriceLevelService`: dropping the future drops the result, and the thread stays
+  until the request ends. Limit it with `set_request_sending_timeout` and `set_request_running_timeout`; there is no
+  running timeout by default. `close` fails the requests in progress.
+- Dropping the endpoint, the client or the reader meanwhile does not fail a request.
 - `system::shutdown()` makes a pending `RequestFuture` ready with `Error::ShutDown`; a request made later is ready
   with it at once and is not sent.
 

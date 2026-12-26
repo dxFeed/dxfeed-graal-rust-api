@@ -134,12 +134,13 @@
 //! leaves a pending request pending, and [`system::shutdown`] makes pending futures ready with [`Error::ShutDown`]. A
 //! worker thread of the runtime that polls a future is attached to the isolate, as any thread that calls the SDK is.
 //!
-//! The requests that block a thread for a network round trip have `_async` variants that run them on threads of
-//! their own and return a [`RequestFuture`]: [`get_time_series_async`](history::HistoryEndpoint::get_time_series_async)
+//! The requests that block a thread for a network round trip have `_async` variants that return a
+//! [`RequestFuture`]: [`get_time_series_async`](history::HistoryEndpoint::get_time_series_async)
 //! of the history service, the requests of [`PriceLevelService`](orcs::PriceLevelService) and the reads of
-//! [`InstrumentProfileReader`](ipf::InstrumentProfileReader) from an address. Dropping such a future drops the result,
-//! not the request, which the SDK cannot interrupt. The reads of an [`IpfSymbolFilter`](ipf::IpfSymbolFilter) have no
-//! async variants: give them a thread of the application.
+//! [`InstrumentProfileReader`](ipf::InstrumentProfileReader) from an address. Dropping such a future cancels a
+//! request of the first and the last one, which also have timeouts; it only drops the result of a request of
+//! `PriceLevelService`, which ends by its timeouts or by the close of the service. The reads of an
+//! [`IpfSymbolFilter`](ipf::IpfSymbolFilter) have no async variants: give them a thread of the application.
 //!
 //! A subscription turns into an [`EventStream`] of owned events with
 //! [`into_stream`](DXFeedSubscription::into_stream), before its symbols are added:

@@ -15,10 +15,23 @@
       the message type of a tape, and has the records `Message` and `Configuration`; `SerialType::SerialObject` is the
       type of their objects.
     * New names in `system::feature`: `MESSAGE_CONNECTOR_CONTROL`, `ORCS_REQUEST_TIMEOUTS`, `IPF_READ_PROMISE` and
-      `IPF_SYMBOL_FILTER`. The safe API does not wrap `ORCS_REQUEST_TIMEOUTS` and
-      `IPF_READ_PROMISE` yet.
+      `IPF_SYMBOL_FILTER`.
 * **\[MDAPI-829]\[RUST]** Control of a message connector: `MessageConnector::start`, `stop`, `stop_and_wait`,
   `restart`, `reconnect`, `get_reconnect_delay` and `set_reconnect_delay`.
+* **\[MDAPI-830]\[RUST]** Timeouts and a cancel of network requests:
+    * `HistoryEndpointBuilder::with_connect_timeout`, `with_read_timeout` and `with_executor`;
+      `InstrumentProfileReader::with_async_timeouts`; `PriceLevelService::set_request_sending_timeout` and
+      `set_request_running_timeout`.
+    * **Changed:** dropping the `RequestFuture` of `HistoryEndpoint::get_time_series_async` or of
+      `InstrumentProfileReader::read_from_file*_async` cancels the request and closes its connection. Before, the
+      request went on and only its result was dropped: keep the future if the request has to finish.
+    * **Changed:** the async requests of one `HistoryEndpoint` run at the same time instead of one at a time.
+      `with_executor` with a pool of one thread gives the old order.
+    * **Changed:** the async history requests of all endpoints share a pool of 16 threads by default, and at most 16
+      async reads of instrument profiles run at once; further ones wait. Before, each had a thread of its own.
+    * **Changed:** `system::shutdown` cancels the async history requests and reads of instrument profiles in progress.
+    * **Changed:** the `_async` reads of an `InstrumentProfileReader` do not update `get_last_modified` and
+      `was_complete`: use the blocking read on a thread of the application where they matter.
 * **\[MDAPI-831]\[RUST]** `ipf::IpfSymbolFilter`, a filter that accepts the symbols of an instrument profile source,
   such as `ipf[<address>,update=1h]`, and the sample `IpfSymbolFilterSample`.
 * **\[MDAPI-828]\[RUST]** **Deprecated:** macOS x64. SDK 3.22.0 no longer has it, and the release of this API on that

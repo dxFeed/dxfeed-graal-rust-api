@@ -1,8 +1,8 @@
 //! The reader of instrument profiles from files and URLs.
 
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::ptr;
-use std::sync::Arc;
+use std::time::Duration;
 
 use dxfeed_graal_sys as sys;
 
@@ -13,7 +13,8 @@ use crate::ipf::profile::take_string;
 use crate::ipf::profile_handle::take_handles;
 use crate::ipf::{InstrumentProfile, InstrumentProfileHandle};
 use crate::isolate::call;
-use crate::request::RequestFuture;
+use crate::request::{RequestFuture, timeout_millis};
+use crate::system;
 
 /// Reads instrument profiles in the Instrument Profile Format from files and URLs (`InstrumentProfileReader`).
 ///
@@ -26,11 +27,15 @@ use crate::request::RequestFuture;
 /// Each read copies the profiles into [`InstrumentProfile`] values; its `_as_handles` variant keeps them in the SDK
 /// and gives [`InstrumentProfileHandle`]s, which is several times faster on large files.
 ///
-/// The reads of an address that copy the profiles have `_async` variants, which read on a thread of their own and
-/// return futures ([`RequestFuture`]); a pending async read keeps the reader until it ends.
+/// The reads of an address that copy the profiles have `_async` variants, which return futures ([`RequestFuture`]):
+/// dropping the future cancels the read, and [`with_async_timeouts`](Self::with_async_timeouts) sets its timeouts. The
+/// blocking reads cannot be cancelled and have the timeouts of QD: 30 seconds for a connect and 60 seconds for each
+/// read, or the values of the system properties `com.devexperts.io.URLInputStream.connectTimeout` and
+/// `com.devexperts.io.URLInputStream.readTimeout` in milliseconds at the start of the isolate.
 ///
-/// As in Java, a reader keeps the last modification time and the completeness of its last read: reads on several
-/// threads at once report those of either, so give each thread a reader of its own, and each async read too.
+/// As in Java, a reader keeps the last modification time and the completeness of its last blocking read: reads on
+/// several threads at once report those of either, so give each thread a reader of its own. An async read reports
+/// neither.
 ///
 /// ```no_run
 /// use dxfeed_graal::ipf::InstrumentProfileReader;
@@ -42,8 +47,9 @@ use crate::request::RequestFuture;
 /// # Ok::<(), dxfeed_graal::Error>(())
 /// ```
 pub struct InstrumentProfileReader {
-    /// Shared with the threads of the async reads.
-    handle: Arc<Handle<sys::dxfg_v4_instrument_profile_reader_t>>,
+    handle: Handle<sys::dxfg_v4_instrument_profile_reader_t>,
+    /// The connect and the read timeout of the async reads; `None` for the ones of QD.
+    async_timeouts: Option<(Duration, Duration)>,
 }
 
 impl InstrumentProfileReader {
@@ -52,8 +58,35 @@ impl InstrumentProfileReader {
         // SAFETY: the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_InstrumentProfileReader_new(t, out) })?;
         Ok(InstrumentProfileReader {
-            handle: Arc::new(handle),
+            handle,
+            async_timeouts: None,
         })
+    }
+
+    /// Sets the timeouts of the `_async` reads: `connect` for establishing each connection, and `read` for each read of
+    /// the response, after which a read fails when the server has sent nothing; the whole duration is not limited. They
+    /// are rounded up to whole milliseconds, and zero means no timeout.
+    ///
+    /// The default is 30 and 60 seconds, or the values that the system properties
+    /// `com.devexperts.io.URLInputStream.connectTimeout` and `com.devexperts.io.URLInputStream.readTimeout` have when
+    /// the read starts. The blocking reads keep their timeouts.
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    ///
+    /// use dxfeed_graal::Result;
+    /// use dxfeed_graal::ipf::{InstrumentProfile, InstrumentProfileReader};
+    ///
+    /// async fn profiles(address: &str) -> Result<Vec<InstrumentProfile>> {
+    ///     let reader =
+    ///         InstrumentProfileReader::new()?.with_async_timeouts(Duration::from_secs(5), Duration::from_secs(20));
+    ///     reader.read_from_file_async(address).await
+    /// }
+    /// ```
+    #[must_use]
+    pub fn with_async_timeouts(mut self, connect: Duration, read: Duration) -> Self {
+        self.async_timeouts = Some((connect, read));
+        self
     }
 
     /// The URL that an address stands for: `<host>:<port>` gives `http://<host>:<port>/ipf/all.ipf.gz`, file paths
@@ -144,7 +177,9 @@ impl InstrumentProfileReader {
         })
     }
 
-    /// [`read_from_file`](Self::read_from_file) on a thread of its own: the future of its result.
+    /// The future of the result of [`read_from_file`](Self::read_from_file). The read starts at once on a thread of the
+    /// SDK, and dropping the future cancels it. It does not update [`get_last_modified`](Self::get_last_modified) and
+    /// [`was_complete`](Self::was_complete).
     ///
     /// ```no_run
     /// use dxfeed_graal::Result;
@@ -155,32 +190,66 @@ impl InstrumentProfileReader {
     /// }
     /// ```
     pub fn read_from_file_async(&self, address: &str) -> RequestFuture<Vec<InstrumentProfile>> {
-        let (reader, address) = (self.share(), address.to_owned());
-        RequestFuture::spawn(move || reader.read_from_file(&address))
+        self.read_async(address, |address, connect, read| {
+            start_read(|t, out| {
+                // SAFETY: the address is live and the out-pointer is valid for writes.
+                unsafe {
+                    sys::dxfg_v4_InstrumentProfileReader_readFromFilePromise(t, address.as_ptr(), connect, read, out)
+                }
+            })
+        })
     }
 
-    /// [`read_from_file_with_credentials`](Self::read_from_file_with_credentials) on a thread of its own: the future
-    /// of its result.
+    /// The future of the result of [`read_from_file_with_credentials`](Self::read_from_file_with_credentials); it works
+    /// as [`read_from_file_async`](Self::read_from_file_async).
     pub fn read_from_file_with_credentials_async(
         &self,
         address: &str,
         user: &str,
         password: &str,
     ) -> RequestFuture<Vec<InstrumentProfile>> {
-        let reader = self.share();
-        let (address, user, password) = (address.to_owned(), user.to_owned(), password.to_owned());
-        RequestFuture::spawn(move || reader.read_from_file_with_credentials(&address, &user, &password))
+        self.read_async(address, |address, connect, read| {
+            let (user, password) = (c_string(user, "the user")?, c_string(password, "the password")?);
+            start_read(|t, out| {
+                // SAFETY: the strings are live and the out-pointer is valid for writes.
+                unsafe {
+                    sys::dxfg_v4_InstrumentProfileReader_readFromFileWithUserAndPasswordPromise(
+                        t,
+                        address.as_ptr(),
+                        user.as_ptr(),
+                        password.as_ptr(),
+                        connect,
+                        read,
+                        out,
+                    )
+                }
+            })
+        })
     }
 
-    /// [`read_from_file_with_token`](Self::read_from_file_with_token) on a thread of its own: the future of its
-    /// result.
+    /// The future of the result of [`read_from_file_with_token`](Self::read_from_file_with_token); it works as
+    /// [`read_from_file_async`](Self::read_from_file_async).
     pub fn read_from_file_with_token_async(
         &self,
         address: &str,
         token: &AuthToken,
     ) -> RequestFuture<Vec<InstrumentProfile>> {
-        let (reader, address, token) = (self.share(), address.to_owned(), token.clone());
-        RequestFuture::spawn(move || reader.read_from_file_with_token(&address, &token))
+        self.read_async(address, |address, connect, read| {
+            let token = token.to_sdk()?;
+            start_read(|t, out| {
+                // SAFETY: the address and the token are live and the out-pointer is valid for writes.
+                unsafe {
+                    sys::dxfg_v4_InstrumentProfileReader_readFromFileWithTokenPromise(
+                        t,
+                        address.as_ptr(),
+                        token.as_ptr(),
+                        connect,
+                        read,
+                        out,
+                    )
+                }
+            })
+        })
     }
 
     /// Reads the profiles from data in memory, as a file at `address` would give them: zip and gzip data is
@@ -272,11 +341,35 @@ impl InstrumentProfileReader {
         })
     }
 
-    /// Another owner of the same reader, for the thread of an async read.
-    fn share(&self) -> InstrumentProfileReader {
-        InstrumentProfileReader {
-            handle: self.handle.clone(),
-        }
+    /// The future of a read that `start` starts with the address and the connect and the read timeout in milliseconds.
+    fn read_async(
+        &self,
+        address: &str,
+        start: impl FnOnce(&CStr, i32, i32) -> Result<Handle<sys::dxfg_v4_promise_t>>,
+    ) -> RequestFuture<Vec<InstrumentProfile>> {
+        RequestFuture::from_promise(
+            || {
+                let address = c_string(address, "the address")?;
+                let (connect, read) = match self.async_timeouts {
+                    Some((connect, read)) => (timeout_millis(connect), timeout_millis(read)),
+                    None => (
+                        default_timeout("com.devexperts.io.URLInputStream.connectTimeout", 30_000)?,
+                        default_timeout("com.devexperts.io.URLInputStream.readTimeout", 60_000)?,
+                    ),
+                };
+                start(&address, connect, read)
+            },
+            |promise| {
+                let promise = promise.cast::<sys::dxfg_v4_promise_instrument_profiles_t>();
+                // SAFETY: the promise of profiles is live and the out-pointer is valid for writes.
+                read_handles(|t, out| unsafe {
+                    sys::dxfg_v4_Promise_List_InstrumentProfile_getResult(t, promise, out)
+                })?
+                .iter()
+                .map(InstrumentProfileHandle::to_profile)
+                .collect()
+            },
+        )
     }
 
     fn read(
@@ -297,6 +390,21 @@ impl InstrumentProfileReader {
         );
         profiles
     }
+}
+
+/// Calls a function of the SDK that starts a read and gives its promise.
+fn start_read(
+    f: impl FnOnce(crate::isolate::Thread, *mut *mut sys::dxfg_v4_promise_instrument_profiles_t) -> i32,
+) -> Result<Handle<sys::dxfg_v4_promise_t>> {
+    // A promise of profiles starts with its base, the promise.
+    Handle::create(|t, out: *mut *mut sys::dxfg_v4_promise_t| f(t, out.cast()))
+}
+
+/// The default timeout of an async read in milliseconds: the current value of the system property `key` of QD, or
+/// `default`.
+fn default_timeout(key: &str, default: i32) -> Result<i32> {
+    let value = system::get_property(key)?.and_then(|value| value.trim().parse().ok());
+    Ok(value.filter(|&millis| millis >= 0).unwrap_or(default))
 }
 
 /// A Java input stream over a copy of `bytes`.
@@ -340,5 +448,20 @@ unsafe fn profiles(list: *const sys::dxfg_v4_instrument_profile_data_list) -> Re
 impl std::fmt::Debug for InstrumentProfileReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InstrumentProfileReader").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_default_timeout_is_the_one_of_the_system_property() {
+        let key = "dxfeed.graal.test.timeout";
+        assert_eq!(default_timeout(key, 30_000).unwrap(), 30_000);
+        for (value, expected) in [("1500", 1500), ("0", 0), ("-1", 30_000), ("soon", 30_000)] {
+            system::set_property(key, value).unwrap();
+            assert_eq!(default_timeout(key, 30_000).unwrap(), expected, "{value}");
+        }
     }
 }

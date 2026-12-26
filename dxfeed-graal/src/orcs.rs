@@ -42,8 +42,10 @@ use crate::symbol::{Symbol, SymbolArena};
 ///
 /// The client is an RMI client endpoint connected to the address of the service. A request blocks until the service
 /// answers or fails; while the service is not connected, the request fails after the
-/// `com.devexperts.rmi.RequestSendingTimeout` system property, in milliseconds, a minute by default.
-/// [`close`](Self::close) or dropping the client closes the connection.
+/// [sending timeout](Self::set_request_sending_timeout), a minute by default. A service that is connected but does not
+/// answer blocks a request without a limit unless there is a
+/// [running timeout](Self::set_request_running_timeout). [`close`](Self::close) or dropping the client closes the
+/// connection, and `close` fails the requests in progress.
 ///
 /// The `_async` variants of the requests run them on threads of their own and return futures ([`RequestFuture`]); a
 /// pending async request keeps the connection until it ends, so dropping the client meanwhile does not fail it, while
@@ -56,6 +58,11 @@ pub struct PriceLevelService {
 struct ServiceInner {
     handle: Handle<sys::dxfg_v4_price_level_service_t>,
     closed: AtomicBool,
+}
+
+/// A timeout in whole milliseconds, rounded up.
+fn millis(timeout: Duration) -> i64 {
+    i64::try_from(timeout.as_nanos().div_ceil(1_000_000)).unwrap_or(i64::MAX)
 }
 
 impl PriceLevelService {
@@ -76,6 +83,32 @@ impl PriceLevelService {
                 closed: AtomicBool::new(false),
             }),
         })
+    }
+
+    /// Sets how long a request may wait to be sent to the service, the time without a connection included
+    /// (`RMIClient.setRequestSendingTimeout`). The default is 60 seconds, or the value of the system property
+    /// `com.devexperts.rmi.RequestSendingTimeout` in milliseconds. Zero means no limit.
+    ///
+    /// The timeout applies to all the requests of the client, also to those in progress. It is rounded up to whole
+    /// milliseconds and checked from time to time, so a request can fail later: by a second, or by half of the smaller
+    /// of the sending and the running timeout if that is longer. The request then returns
+    /// [`Error::Java`](crate::Error::Java) with a `com.devexperts.rmi.RuntimeRMIException`, whose cause has the reason.
+    #[doc(alias = "setRequestSendingTimeout")]
+    pub fn set_request_sending_timeout(&self, timeout: Duration) -> Result<()> {
+        let (s, timeout) = (self.inner.handle.as_ptr(), millis(timeout));
+        // SAFETY: the service is live.
+        call(|t| unsafe { sys::dxfg_v4_PriceLevelService_setRequestSendingTimeout(t, s, timeout) })
+    }
+
+    /// Sets how long a request that is sent may wait for its result (`RMIClient.setRequestRunningTimeout`). There is no
+    /// limit by default, and zero means no limit.
+    ///
+    /// It applies and fails as the [sending timeout](Self::set_request_sending_timeout) does.
+    #[doc(alias = "setRequestRunningTimeout")]
+    pub fn set_request_running_timeout(&self, timeout: Duration) -> Result<()> {
+        let (s, timeout) = (self.inner.handle.as_ptr(), millis(timeout));
+        // SAFETY: the service is live.
+        call(|t| unsafe { sys::dxfg_v4_PriceLevelService_setRequestRunningTimeout(t, s, timeout) })
     }
 
     /// The orders that rebuild the price levels of `candle_symbol` from `order_source` within the time range, sorted
