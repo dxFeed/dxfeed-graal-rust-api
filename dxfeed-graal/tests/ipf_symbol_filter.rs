@@ -55,7 +55,8 @@ fn now() -> i64 {
 #[test]
 fn a_filter_accepts_the_symbols_of_a_file() {
     let source = Source::new("accept", &["AAPL", "IBM"]);
-    let before = now();
+    // On Windows the clock of Java is coarser than this one and may be some milliseconds behind it.
+    let before = now() - 100;
     let filter = IpfSymbolFilter::create(&format!("ipf[{}]", source.path())).unwrap();
 
     assert_eq!(filter.get_number_of_symbols().unwrap(), 2);
@@ -75,7 +76,8 @@ fn a_filter_accepts_the_symbols_of_a_file() {
     assert_eq!(filter.get_update_millis().unwrap(), 0);
     assert_eq!(filter.get_last_modified().unwrap(), 1_000_000_000);
     for time in [filter.get_last_loaded().unwrap(), filter.get_last_checked().unwrap()] {
-        assert!((before..=now()).contains(&time), "{time}");
+        let after = now();
+        assert!((before..=after).contains(&time), "{before} <= {time} <= {after}");
     }
 }
 
