@@ -76,6 +76,7 @@ sdk_handle!(
     sys::dxfg_v4_instrument_profile_t,
     sys::dxfg_v4_instrument_profile_reader_t,
     sys::dxfg_v4_instrument_profile_custom_fields_t,
+    sys::dxfg_v4_ipf_symbol_filter_t,
     sys::dxfg_v4_ipf_collector_t,
     sys::dxfg_v4_ipf_connection_t,
     sys::dxfg_v4_iterable_ip_t,

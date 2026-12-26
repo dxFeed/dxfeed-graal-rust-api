@@ -992,6 +992,8 @@ cargo run --features tui --bin TimeAndSalesConsoleSample -- AAPL
 
 - [x] [IpfSample](samples/IPF/IpfSample/main.rs)
   is a simple demonstration of how to get instrument profiles
+- [x] [IpfSymbolFilterSample](samples/IPF/IpfSymbolFilterSample/main.rs)
+  demonstrates how to use the symbols of an instrument profile source as a filter
 - [x] [IpfLiveSample](samples/IPF/IpfLiveSample/main.rs)
   is a simple demonstration of how to get live updates of instrument profiles
 - [x] [IpfWriteSample](samples/IPF/IpfWriteSample/main.rs)
@@ -1234,6 +1236,8 @@ the types.
   file is read, filtered, written and looked up without copying every profile; reading and writing take a few times
   less time than with copies. The collector takes the handles it is given and gives read-only ones, so the profiles
   it stores cannot be modified
+- [x] `IpfSymbolFilter` accepts the symbols of an instrument profile source, as the filter `ipf[<address>,update=1h]`
+  of an address does ([IpfSymbolFilterSample](samples/IPF/IpfSymbolFilterSample/main.rs))
 - [x] [OptionChainsBuilder](https://docs.dxfeed.com/dxfeed/api/com/dxfeed/ipf/option/OptionChainsBuilder.html) builds
   option chains ([OptionChainSample](samples/IPF/OptionChainSample/main.rs))
 - [x] The glossary: `PriceIncrements`, `Cfi` and additional underlyings

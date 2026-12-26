@@ -15,9 +15,12 @@
       the message type of a tape, and has the records `Message` and `Configuration`; `SerialType::SerialObject` is the
       type of their objects.
     * New names in `system::feature`: `MESSAGE_CONNECTOR_CONTROL`, `ORCS_REQUEST_TIMEOUTS`, `IPF_READ_PROMISE` and
-      `IPF_SYMBOL_FILTER`. The safe API does not wrap the last three yet.
+      `IPF_SYMBOL_FILTER`. The safe API does not wrap `ORCS_REQUEST_TIMEOUTS` and
+      `IPF_READ_PROMISE` yet.
 * **\[MDAPI-829]\[RUST]** Control of a message connector: `MessageConnector::start`, `stop`, `stop_and_wait`,
   `restart`, `reconnect`, `get_reconnect_delay` and `set_reconnect_delay`.
+* **\[MDAPI-831]\[RUST]** `ipf::IpfSymbolFilter`, a filter that accepts the symbols of an instrument profile source,
+  such as `ipf[<address>,update=1h]`, and the sample `IpfSymbolFilterSample`.
 * **\[MDAPI-828]\[RUST]** **Deprecated:** macOS x64. SDK 3.22.0 no longer has it, and the release of this API on that
   SDK will not have it either.
 * **\[MDAPI-834]\[RUST]** CI: the time limit of the `osx-x64` job is 90 minutes instead of 60.

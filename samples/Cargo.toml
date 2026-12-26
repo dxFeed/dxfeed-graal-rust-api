@@ -142,6 +142,11 @@ path = "IPF/IpfSample/main.rs"
 test = false
 
 [[bin]]
+name = "IpfSymbolFilterSample"
+path = "IPF/IpfSymbolFilterSample/main.rs"
+test = false
+
+[[bin]]
 name = "IpfLiveSample"
 path = "IPF/IpfLiveSample/main.rs"
 test = false

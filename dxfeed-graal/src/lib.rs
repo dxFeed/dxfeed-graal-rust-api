@@ -138,7 +138,8 @@
 //! their own and return a [`RequestFuture`]: [`get_time_series_async`](history::HistoryEndpoint::get_time_series_async)
 //! of the history service, the requests of [`PriceLevelService`](orcs::PriceLevelService) and the reads of
 //! [`InstrumentProfileReader`](ipf::InstrumentProfileReader) from an address. Dropping such a future drops the result,
-//! not the request, which the SDK cannot interrupt.
+//! not the request, which the SDK cannot interrupt. The reads of an [`IpfSymbolFilter`](ipf::IpfSymbolFilter) have no
+//! async variants: give them a thread of the application.
 //!
 //! A subscription turns into an [`EventStream`] of owned events with
 //! [`into_stream`](DXFeedSubscription::into_stream), before its symbols are added:
