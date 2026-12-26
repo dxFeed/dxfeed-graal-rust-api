@@ -131,7 +131,7 @@ pub mod feature {
     pub const MESSAGE_CONNECTOR_IO_STATISTICS: &str = "message_connector_io_statistics";
     /// How the library was built and what runs it ([`get_build_info`](super::get_build_info)).
     pub const BUILD_INFO: &str = "build_info";
-    /// The tape writer (the module `tape` with the cargo feature `experimental`); the module tells the same without
+    /// The QTP writer (the module `qtp` with the cargo feature `experimental`); the module tells the same without
     /// the isolate. It is experimental in the SDK.
     pub const TAPE_WRITER: &str = "tape_writer";
     /// The control of a message connector: start, stop, restart, reconnect and the reconnect delay

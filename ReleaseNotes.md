@@ -34,6 +34,18 @@
       `was_complete`: use the blocking read on a thread of the application where they matter.
 * **\[MDAPI-831]\[RUST]** `ipf::IpfSymbolFilter`, a filter that accepts the symbols of an instrument profile source,
   such as `ipf[<address>,update=1h]`, and the sample `IpfSymbolFilterSample`.
+* **\[MDAPI-832]\[RUST]** The module `qtp` replaces `tape` (cargo feature `experimental`):
+    * `QtpWriter` writes to one or several parts: tapes and QD peers over the network (`host:port` connects, `:port`
+      listens). `part_count`, `part_status` and `part_error` tell the state, the port, the counters and the last
+      network error of a part.
+    * `QtpScheme` and `QtpWriter::open_with_scheme` write records and fields other than those of the default dxFeed
+      scheme; `find_record`, `records`, `record_name` and `fields` of a writer tell those of its scheme.
+    * `QtpWriter::set_bytes` and `QtpValue::Bytes` set the serialized object of a `Message` or `Configuration` record.
+    * **Changed:** the names of `tape` (`TapeWriter`, `TapeRecord`, `TapeError` and others) are deprecated aliases of
+      those of `qtp`, and the next release does not have them. The variant `Error::Tape` is `Error::Qtp`, and its text
+      starts with "QTP writer:".
+    * **Changed:** an address `host:port` or `:port` without the prefix `tape:` is a network part and no longer a file,
+      and an address in parentheses is a list of parts.
 * **\[MDAPI-828]\[RUST]** **Deprecated:** macOS x64. SDK 3.22.0 no longer has it, and the release of this API on that
   SDK will not have it either.
 * **\[MDAPI-834]\[RUST]** CI: the time limit of the `osx-x64` job is 90 minutes instead of 60.
@@ -53,7 +65,7 @@
       roles `STREAM_FEED`, `STREAM_PUBLISHER` and `LOCAL_HUB` too. To keep such an endpoint without it, set the opposite
       value with `DXEndpointBuilder::with_property`, which takes precedence.
     * Remove the feature `experimental` from the dependency if only `LoginHandler` needed it.
-    * Look up a record of the tape writer by name (`TapeRecord::find`) instead of keeping its `index()`: the numbers
+    * Look up a record of the QTP writer by name (`QtpRecord::find`) instead of keeping its `index()`: the numbers
       changed. Skip `Message` and `Configuration` when you write all the records into a text tape.
 
 ## v1.3.0

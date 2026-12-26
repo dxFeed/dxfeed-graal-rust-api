@@ -31,7 +31,7 @@ download = ["dxfeed-graal-sys/download"]
 # through their own next and poll_next.
 stream = ["dep:futures-core"]
 # The experimental tier of the SDK: the feed filters, the ready signal of the event queues, the event peek of the time
-# series transaction models, the message connector listener, the connection errors and the tape writer. They
+# series transaction models, the message connector listener, the connection errors and the QTP writer. They
 # may change in a minor release of the SDK.
 experimental = []
 

@@ -200,7 +200,7 @@ do not depend on the revision.
 The cargo feature `experimental`, off by default, adds the wrappers of the experimental tier of the SDK: the feed
 filters (`feed_filter`), the ready signal of the event queues (`set_ready_signal`) and the event peek of the time
 series transaction models (`with_event_peek`), the connector listener and the connection errors (see
-[Message Connectors](#message-connectors)) and the tape writer (`tape`). They may change in a minor release of the SDK.
+[Message Connectors](#message-connectors)) and the QTP writer (`qtp`). They may change in a minor release of the SDK.
 The cargo feature `stream`, off by default, implements the `futures_core::Stream` trait for the event streams (see
 [Async](#async)).
 On docs.rs (`DOCS_RS` set) nothing is downloaded or linked.
@@ -533,22 +533,21 @@ The log that the SDK writes itself, to the console or to `log.file` when no logg
 the crate: QD masks the user and the password of an address there, but it logs the token of the `entitle` scheme as it
 is. A logging handler (`logging::set_handler`) gets that line masked.
 
-### Tape Writer
+### QTP Writer
 
-With the cargo feature `experimental`, the module `tape` writes QD tapes, binary or text, with the tape writer of the
-SDK: native code that writes the records of the default dxFeed scheme without an endpoint and without the isolate, the
-same bytes that QD writes for the same records and batches. A tape written so reads back through a `file:` address, as
-any QD tape. The records and fields are those of QD (`Quote`, `BidPrice`), not events: `TapeRecord::find` finds a
-record, `TapeRecord::fields` lists its fields with their serial types, and a `TapeWriter` numbers the fields of a
-record with `find_fields`.
+With the cargo feature `experimental`, the module `qtp` writes QD records with native code of the SDK, without an
+endpoint and without the isolate: into QD tapes, and to QD peers over the network. The records and fields are those of
+QD (`Quote`, `BidPrice`), not events: `QtpRecord::find` finds a record of the default dxFeed scheme, `QtpRecord::fields`
+lists its fields with their serial types, and a `QtpWriter` numbers the fields of a record with `find_fields`.
 
 ```rust
 use dxfeed_graal::event::EventFlags;
-use dxfeed_graal::tape::{TapeRecord, TapeWriter};
+use dxfeed_graal::qtp::{QtpRecord, QtpWriter};
 
 fn main() -> dxfeed_graal::Result<()> {
-    let quote = TapeRecord::find("Quote").expect("the scheme has Quote");
-    let mut writer = TapeWriter::open("quotes.qds[format=binary,time=none]")?;
+    let quote = QtpRecord::find("Quote").expect("the scheme has Quote");
+    // A tape, and a peer that connects to the port 7400.
+    let mut writer = QtpWriter::open("(tape:quotes.qds[time=none])(:7400)")?;
     let fields = writer.find_fields(quote, &["BidPrice", "AskPrice"])?;
     writer.write_record(quote, "AAPL", EventFlags::empty(), 0, |writer| {
         writer.set_double(fields[0], 189.5)?;
@@ -560,13 +559,22 @@ fn main() -> dxfeed_graal::Result<()> {
 }
 ```
 
-A record is written by calls (`begin_record`, the setters, `end_record`, and `end_batch` at the end of a batch) or in
-a batch (`write_batch` with `BatchRecord`s); the two ways make the same bytes and mix on a writer. A call that fails
-inside a record makes `end_record` drop that record and return its first error (`write_record` begins a record, runs the
-setters and ends it even after a failed setter); an error of the file is sticky and
-`close` returns it. The address takes the options of a QD tape, also for compressed and split tapes. The serialized
-objects of the records `Message` and `Configuration` are not supported. The
-[TapeWriterSample](samples/File/TapeWriterSample/main.rs) writes quotes both ways.
+- A record is written by calls (`begin_record`, the setters, `end_record`, and `end_batch` at the end of a batch) or in
+  a batch (`write_batch` with `BatchRecord`s); the two ways make the same bytes and mix on a writer.
+- A call that fails inside a record makes `end_record` drop that record and return its first error. `write_record`
+  begins a record, runs the setters and ends it even after a failed setter. An error of a file is sticky, and `close`
+  returns it.
+- A tape has the same bytes that QD writes for the same records and batches (a compressed one has the same data), and
+  reads back through a `file:` address.
+  The options of the address choose the format, the times, the compression, a split into files by time and the files to
+  keep: see the docs of `QtpWriter::open`.
+- A network part connects to a peer (`host:port`) or listens for one (`:port`): a QD hub that accepts data from its
+  publishers, or a dxFeed endpoint of the role `FEED`. It never makes a call wait or fail: it drops the records that it
+  cannot send. `part_status` tells its state, port and counters, and `part_error` its last network error. The connection
+  has no encryption and no login.
+- `QtpScheme` describes records and fields other than those of the default scheme, for `QtpWriter::open_with_scheme`.
+
+The [TapeWriterSample](samples/File/TapeWriterSample/main.rs) writes quotes to a tape both ways.
 
 ### System Properties
 
@@ -992,7 +1000,7 @@ cargo run --features tui --bin TimeAndSalesConsoleSample -- AAPL
 - [x] [WriteTapeFileSample](samples/File/WriteTapeFileSample/main.rs)
   demonstrates how to write events to a tape file
 - [x] [TapeWriterSample](samples/File/TapeWriterSample/main.rs)
-  demonstrates how to write QD records to a tape file with the tape writer of the SDK, without an endpoint (cargo
+  demonstrates how to write QD records to a tape file with the QTP writer of the SDK, without an endpoint (cargo
   feature `experimental`: `cargo run --features experimental --bin TapeWriterSample`)
 
 ### IPF
@@ -1283,5 +1291,5 @@ the types.
   qds-tools runner
 - [x] With the cargo feature `experimental`: feed filters (`DXFeedFilter`, its builder and its tracker with
   listeners), the ready signal of the event queues (an `eventfd` or a Windows event), the event peek of
-  `TimeSeriesTxModel`, the message connector listener, the last connection errors and the [tape writer](#tape-writer)
-  (`tape::TapeWriter`)
+  `TimeSeriesTxModel`, the message connector listener, the last connection errors and the [QTP writer](#qtp-writer)
+  (`qtp::QtpWriter`)
