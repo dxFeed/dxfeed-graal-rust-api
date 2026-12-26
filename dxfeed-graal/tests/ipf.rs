@@ -15,7 +15,7 @@ use dxfeed_graal::ipf::live::{ConnectionState, Generation, InstrumentProfileColl
 use dxfeed_graal::ipf::{InstrumentProfile, InstrumentProfileField, InstrumentProfileType};
 use dxfeed_graal::ipf::{InstrumentProfileReader, InstrumentProfileWriter};
 use dxfeed_graal::{AuthToken, Error, Executor, ManualExecutor};
-use support::{block_on, serve_http};
+use support::{SilentServer, block_on, serve_http};
 
 fn fixture() -> String {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -252,7 +252,7 @@ fn async_reads_read_over_http() {
     let read = reader.read_from_file_with_credentials_async(&address, "user", "pass");
     assert_eq!(block_on(read).unwrap(), expected());
     let token = AuthToken::create_bearer_token("secret-token").unwrap();
-    // The read keeps the reader: dropping it before the future is awaited does not fail the read.
+    // The read does not need the reader: dropping it before the future is awaited does not fail the read.
     let read = reader.read_from_file_with_token_async(&address, &token);
     drop(reader);
     assert_eq!(block_on(read).unwrap(), expected());
@@ -269,6 +269,35 @@ fn async_reads_read_over_http() {
     let reader = InstrumentProfileReader::new().unwrap();
     let missing = data("no-such-file.ipf");
     assert!(block_on(reader.read_from_file_async(missing.to_str().unwrap())).is_err());
+    // An invalid argument is an error of the future.
+    let invalid = block_on(reader.read_from_file_with_credentials_async("a", "us\0er", "pass"));
+    assert!(matches!(invalid, Err(Error::InvalidArgument(_))), "{invalid:?}");
+}
+
+#[test]
+fn a_dropped_async_read_closes_its_connection() {
+    let server = SilentServer::new(1);
+    let reader = InstrumentProfileReader::new().unwrap();
+    let read = reader.read_from_file_async(&format!("{}/profiles.ipf", server.address));
+    server.requested.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert!(!read.is_done());
+    drop(read);
+    server.closed.recv_timeout(Duration::from_secs(20)).unwrap();
+}
+
+#[test]
+fn an_async_read_has_its_timeouts() {
+    let server = SilentServer::new(1);
+    let reader = InstrumentProfileReader::new()
+        .unwrap()
+        .with_async_timeouts(Duration::from_secs(5), Duration::from_millis(300));
+    let start = Instant::now();
+    match block_on(reader.read_from_file_async(&format!("{}/profiles.ipf", server.address))) {
+        Err(Error::Java(e)) => assert_eq!(e.get_class_name(), "java.net.SocketTimeoutException"),
+        other => panic!("expected SocketTimeoutException, got {other:?}"),
+    }
+    // The default timeout is a minute.
+    assert!(start.elapsed() < Duration::from_secs(20), "{:?}", start.elapsed());
 }
 
 #[test]

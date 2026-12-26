@@ -283,12 +283,17 @@ impl<T: PromiseResult> Promise<T> {
     }
 
     /// A promise of `handle` that keeps no endpoint open.
-    fn without_feed(handle: Handle<sys::dxfg_v4_promise_t>) -> Self {
+    pub(crate) fn without_feed(handle: Handle<sys::dxfg_v4_promise_t>) -> Self {
         Promise {
             handle,
             feeds: Vec::new(),
             _result: PhantomData,
         }
+    }
+
+    /// The handle of the promise.
+    pub(crate) fn into_handle(self) -> Handle<sys::dxfg_v4_promise_t> {
+        self.handle
     }
 
     /// Another handle of the promise that keeps no endpoint open.
@@ -449,7 +454,7 @@ impl<T: PromiseResult> Promise<T> {
     }
 
     /// The promise as the functions of all promises take it.
-    fn as_promise(&self) -> *mut sys::dxfg_v4_promise_t {
+    pub(crate) fn as_promise(&self) -> *mut sys::dxfg_v4_promise_t {
         self.handle.as_ptr()
     }
 
