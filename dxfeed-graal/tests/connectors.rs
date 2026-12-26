@@ -30,6 +30,15 @@ fn listening_publisher() -> (DXEndpoint, u16) {
     (publisher, port)
 }
 
+/// Waits until the publisher with the connector `server` serves the connection of its client. The client is connected
+/// once the handshake is done, before the publisher accepts; a publisher that stops before it serves the accepted
+/// connection leaves it open, so the client would never lose it.
+fn wait_served(server: &MessageConnector) {
+    wait_until("the publisher to serve the connection", || {
+        server.get_statistics().unwrap().active_connection_count == 1
+    });
+}
+
 /// The only connector of `endpoint`.
 fn only_connector(endpoint: &DXEndpoint) -> MessageConnector {
     let mut connectors = endpoint.get_connectors().unwrap();
@@ -413,6 +422,7 @@ fn restart_and_reconnect_open_a_new_connection_and_start_a_stopped_connector() {
 fn a_server_connector_stops_listening_and_listens_again() {
     let (publisher, _feed, client, address) = connected_feed();
     let server = only_connector(&publisher);
+    wait_served(&server);
     server.stop_and_wait().unwrap();
     assert!(std::net::TcpStream::connect(&address).is_err());
     assert_eq!(server.get_state().unwrap(), MessageConnectorState::Disconnected);
@@ -518,7 +528,7 @@ mod experimental {
         MessageConnectorState,
     };
 
-    use super::{TIMEOUT, connected_feed, free_port, listening_publisher, only_connector, wait_until};
+    use super::{TIMEOUT, connected_feed, free_port, listening_publisher, only_connector, wait_served, wait_until};
 
     /// Waits until `connector` has an error with at least `count` errors.
     fn wait_for_error(connector: &MessageConnector, count: i64) -> ConnectionError {
@@ -811,13 +821,7 @@ mod experimental {
         wait_until("the connector to connect", || {
             connector.get_state().unwrap() == MessageConnectorState::Connected
         });
-        // The client is connected once the handshake is done, before the publisher accepts. A publisher closed in
-        // between may still accept the connection after it stopped listening and leave it open, so the close would
-        // never reach the feed.
-        let server = only_connector(&publisher);
-        wait_until("the publisher to accept", || {
-            server.get_connection_count().unwrap() == 1
-        });
+        wait_served(&only_connector(&publisher));
         assert_eq!(connector.get_last_error().unwrap(), None);
         publisher.close().unwrap();
         let mut last = None;
