@@ -5,7 +5,7 @@ mod support;
 use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::Quote;
-use dxfeed_graal::{DXEndpoint, MessageConnector, MessageConnectorKind, MessageConnectorState, Role, State};
+use dxfeed_graal::{DXEndpoint, Error, MessageConnector, MessageConnectorKind, MessageConnectorState, Role, State};
 use support::ports::free_port;
 
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -298,6 +298,179 @@ fn a_connector_answers_after_its_endpoint_is_closed_and_dropped() {
     drop(publisher);
 }
 
+/// Waits until `connector` is connected.
+fn wait_connected(connector: &MessageConnector) {
+    wait_until("the connector to connect", || {
+        connector.get_state().unwrap() == MessageConnectorState::Connected
+    });
+}
+
+/// A feed connected to a new publisher, with a reconnect delay that a test can wait for (10 s by default).
+fn connected_feed() -> (DXEndpoint, DXEndpoint, MessageConnector, String) {
+    let (publisher, port) = listening_publisher();
+    let address = format!("127.0.0.1:{port}");
+    let feed = DXEndpoint::create().unwrap();
+    feed.connect(&address).unwrap();
+    let connector = only_connector(&feed);
+    // The stop waits for the first connection, so the counters of the closed ones are settled after it.
+    connector.stop_and_wait().unwrap();
+    connector.set_reconnect_delay(Duration::from_millis(50)).unwrap();
+    connector.start().unwrap();
+    wait_connected(&connector);
+    (publisher, feed, connector, address)
+}
+
+#[test]
+fn a_stopped_connector_starts_again_only_through_its_handle() {
+    let (_publisher, feed, connector, address) = connected_feed();
+    wait_until("the endpoint to connect", || {
+        feed.get_state().unwrap() == State::Connected
+    });
+
+    connector.stop().unwrap();
+    assert_eq!(connector.get_state().unwrap(), MessageConnectorState::Disconnected);
+    assert!(!connector.is_active().unwrap());
+    wait_until("the connection to close", || {
+        connector.get_connection_count().unwrap() == 0
+    });
+    wait_until("the endpoint to disconnect", || {
+        feed.get_state().unwrap() == State::NotConnected
+    });
+
+    // The endpoint keeps it in the list and does not start it.
+    feed.reconnect().unwrap();
+    feed.connect(&address).unwrap();
+    assert_eq!(only_connector(&feed).get_address().unwrap(), address);
+    assert!(!only_connector(&feed).is_active().unwrap());
+    assert!(!connector.is_active().unwrap());
+
+    connector.start().unwrap();
+    assert!(connector.is_active().unwrap());
+    wait_connected(&connector);
+    wait_until("the endpoint to connect", || {
+        feed.get_state().unwrap() == State::Connected
+    });
+    // A started connector does not change.
+    let closed = connector.get_closed_connection_count().unwrap();
+    connector.start().unwrap();
+    assert_eq!(connector.get_state().unwrap(), MessageConnectorState::Connected);
+    assert_eq!(connector.get_closed_connection_count().unwrap(), closed);
+}
+
+#[test]
+fn stop_and_wait_stops_the_connector() {
+    let (_publisher, _feed, connector, _) = connected_feed();
+    connector.stop_and_wait().unwrap();
+    assert_eq!(connector.get_state().unwrap(), MessageConnectorState::Disconnected);
+    assert_eq!(connector.get_connection_count().unwrap(), 0);
+    // It is stopped already.
+    connector.stop_and_wait().unwrap();
+    connector.start().unwrap();
+    wait_connected(&connector);
+}
+
+#[test]
+fn stop_and_wait_is_refused_inside_a_callback() {
+    let (_publisher, _feed, connector, _) = connected_feed();
+    let (sender, results) = std::sync::mpsc::channel();
+    let other = DXEndpoint::create_with_role(Role::LocalHub).unwrap();
+    let inner = connector.clone();
+    other
+        .add_state_listener(move |_, _| {
+            let _ = sender.send(inner.stop_and_wait());
+        })
+        .unwrap();
+    other.close().unwrap();
+    let result = results.recv_timeout(TIMEOUT).expect("no call");
+    assert!(matches!(result, Err(Error::InCallback)), "{result:?}");
+    assert!(connector.is_active().unwrap());
+}
+
+#[test]
+fn restart_and_reconnect_open_a_new_connection_and_start_a_stopped_connector() {
+    type Action = fn(&MessageConnector) -> dxfeed_graal::Result<()>;
+
+    let (_publisher, _feed, connector, _) = connected_feed();
+    let actions: [(&str, Action); 2] = [
+        ("restart", MessageConnector::restart),
+        ("reconnect", MessageConnector::reconnect),
+    ];
+    for (name, action) in actions {
+        let closed = connector.get_closed_connection_count().unwrap();
+        action(&connector).unwrap();
+        wait_until(name, || connector.get_closed_connection_count().unwrap() > closed);
+        wait_connected(&connector);
+
+        connector.stop().unwrap();
+        assert!(!connector.is_active().unwrap(), "{name}");
+        action(&connector).unwrap();
+        assert!(connector.is_active().unwrap(), "{name}");
+        wait_connected(&connector);
+    }
+}
+
+#[test]
+fn a_server_connector_stops_listening_and_listens_again() {
+    let (publisher, _feed, client, address) = connected_feed();
+    let server = only_connector(&publisher);
+    server.stop_and_wait().unwrap();
+    assert!(std::net::TcpStream::connect(&address).is_err());
+    assert_eq!(server.get_state().unwrap(), MessageConnectorState::Disconnected);
+    wait_until("the client to lose its connection", || {
+        client.get_state().unwrap() == MessageConnectorState::Connecting
+    });
+    server.start().unwrap();
+    wait_connected(&server);
+    wait_connected(&client);
+}
+
+#[test]
+fn a_new_reconnect_delay_is_read_back_and_restarts_the_connector() {
+    let (_publisher, _feed, connector, _) = connected_feed();
+    assert_eq!(connector.get_reconnect_delay().unwrap(), Duration::from_millis(50));
+
+    let closed = connector.get_closed_connection_count().unwrap();
+    connector.set_reconnect_delay(Duration::from_millis(75)).unwrap();
+    assert_eq!(connector.get_reconnect_delay().unwrap(), Duration::from_millis(75));
+    wait_until("the old connection to close", || {
+        connector.get_closed_connection_count().unwrap() > closed
+    });
+    wait_connected(&connector);
+
+    // The same delay, to a millisecond, restarts nothing.
+    let closed = connector.get_closed_connection_count().unwrap();
+    connector.set_reconnect_delay(Duration::from_micros(75_900)).unwrap();
+    assert_eq!(connector.get_reconnect_delay().unwrap(), Duration::from_millis(75));
+    assert_eq!(connector.get_state().unwrap(), MessageConnectorState::Connected);
+    assert_eq!(connector.get_closed_connection_count().unwrap(), closed);
+}
+
+#[test]
+fn the_connector_of_a_closed_endpoint_cannot_start() {
+    let (_publisher, feed, connector, _) = connected_feed();
+    feed.close().unwrap();
+    drop(feed);
+    let assert_stopped = |after: &str| {
+        assert!(!connector.is_active().unwrap(), "{after}");
+        assert_eq!(
+            connector.get_state().unwrap(),
+            MessageConnectorState::Disconnected,
+            "{after}"
+        );
+    };
+    connector.start().unwrap();
+    assert_stopped("start");
+    connector.restart().unwrap();
+    assert_stopped("restart");
+    connector.reconnect().unwrap();
+    assert_stopped("reconnect");
+    connector.set_reconnect_delay(Duration::from_secs(3)).unwrap();
+    assert_stopped("set_reconnect_delay");
+    assert_eq!(connector.get_reconnect_delay().unwrap(), Duration::from_secs(3));
+    connector.stop().unwrap();
+    connector.stop_and_wait().unwrap();
+}
+
 #[test]
 fn a_connector_is_shared_with_other_threads() {
     let feed = DXEndpoint::create().unwrap();
@@ -345,7 +518,7 @@ mod experimental {
         MessageConnectorState,
     };
 
-    use super::{TIMEOUT, free_port, listening_publisher, only_connector, wait_until};
+    use super::{TIMEOUT, connected_feed, free_port, listening_publisher, only_connector, wait_until};
 
     /// Waits until `connector` has an error with at least `count` errors.
     fn wait_for_error(connector: &MessageConnector, count: i64) -> ConnectionError {
@@ -390,6 +563,28 @@ mod experimental {
             }
         }
         drop(publisher);
+    }
+
+    #[test]
+    fn a_listener_sees_a_connector_stop_and_start() {
+        let (_publisher, feed, connector, _) = connected_feed();
+        let (sender, states) = mpsc::channel();
+        feed.add_message_connector_listener(move |connector| {
+            let _ = sender.send(connector.get_state().unwrap());
+        })
+        .unwrap();
+        let wait_for = |expected: MessageConnectorState| {
+            let deadline = Instant::now() + TIMEOUT;
+            while states
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no {expected} call"))
+                != expected
+            {}
+        };
+        connector.stop().unwrap();
+        wait_for(MessageConnectorState::Disconnected);
+        connector.start().unwrap();
+        wait_for(MessageConnectorState::Connected);
     }
 
     #[test]

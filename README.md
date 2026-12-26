@@ -411,6 +411,26 @@ fn main() -> dxfeed_graal::Result<()> {
 A connector is a live view: each getter reads it anew, and it answers after a connect to another address replaced it
 or its endpoint was closed, as `DISCONNECTED`. It does not keep its endpoint open.
 
+A connector can be controlled apart from the others of its endpoint: `stop`, `stop_and_wait`, `start`, `restart`,
+`reconnect`, `get_reconnect_delay` and `set_reconnect_delay`. A connector stopped this way stays in the list of its
+endpoint and starts again only through its own methods, not by `DXEndpoint::reconnect` or a connect to the same
+address:
+
+```rust
+use dxfeed_graal::DXEndpoint;
+
+fn main() -> dxfeed_graal::Result<()> {
+    let endpoint = DXEndpoint::create()?;
+    endpoint.connect("(demo.dxfeed.com:7300)(127.0.0.1:7400)")?;
+    for connector in endpoint.get_connectors()? {
+        if connector.get_address()?.starts_with("127.0.0.1") {
+            connector.stop()?; // the other connector goes on
+        }
+    }
+    endpoint.close_and_await_termination()
+}
+```
+
 With the cargo feature `experimental`, `DXEndpoint::add_message_connector_listener` calls a closure with a connector
 after its state changes, and `MessageConnector::get_last_error` and `DXEndpoint::get_last_connection_error` return the
 last failed connect or dropped connection: its time, category (`CONNECT_FAILED`, `HEARTBEAT_TIMEOUT` and others),
@@ -1240,7 +1260,8 @@ the types.
   endpoint and feed (`get_instance`)
 - [x] Endpoint properties, states and state listeners, `reconnect`, `disconnect_and_clear`, `await_processed`,
   `await_not_connected`, user and password, `AuthToken`, event types and aggregation period info
-- [x] [Message connectors](#message-connectors) of an endpoint: their addresses, states, connections and statistics
+- [x] [Message connectors](#message-connectors) of an endpoint: their addresses, states, connections, statistics and
+  control (start, stop, restart, reconnect, the reconnect delay)
 - [x] `TimeFormat`, `TimePeriod`, `TimeZone`, the logging bridge (`logging`) and executors with thread pools
 - [x] `close_and_await_termination`, explicit shutdown and clean process exit
 - [x] Isolate arguments (heap size, GC options) and the runtime statistics of the isolate

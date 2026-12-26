@@ -655,7 +655,7 @@ impl DXEndpoint {
     }
 
     /// Drops the connection and connects again to the same address; does nothing if the endpoint is not connected or
-    /// connecting.
+    /// connecting. A connector stopped with [`MessageConnector::stop`] stays stopped.
     pub fn reconnect(&self) -> Result<()> {
         let e = self.state.endpoint.as_ptr();
         // SAFETY: the endpoint is live.
@@ -723,9 +723,9 @@ impl DXEndpoint {
     /// to (`QDEndpoint.getConnectors`); see [`MessageConnector`].
     ///
     /// Each call reads the connectors anew, so the connectors that a connect to another address replaced are not
-    /// among them. A connect to the same address and [`reconnect`](Self::reconnect) keep the connectors. The list is
-    /// empty for an endpoint that is not connected, such as a new or a disconnected one, for a
-    /// [`LocalHub`](Role::LocalHub) and for a closed endpoint.
+    /// among them. A connect to the same address and [`reconnect`](Self::reconnect) keep the connectors. A
+    /// connector stopped with [`MessageConnector::stop`] stays in the list too. The list is empty for a new, a
+    /// disconnected and a closed endpoint and for a [`LocalHub`](Role::LocalHub).
     #[doc(alias = "getConnectors")]
     pub fn get_connectors(&self) -> Result<Vec<MessageConnector>> {
         let e = self.state.endpoint.as_ptr();
@@ -779,8 +779,8 @@ impl DXEndpoint {
     /// called with a connector after its state changes, also of the connectors that a later
     /// [`connect`](Self::connect) creates. It is experimental in the SDK.
     ///
-    /// `f` is called after a connector connects, loses its connection, starts to reconnect, or is replaced or
-    /// closed. It is not called for the states at the add, so read [`get_connectors`](Self::get_connectors) after
+    /// `f` is called after a connector connects, loses its connection, starts to reconnect, is started or stopped, or is
+    /// replaced or closed. It is not called for the states at the add, so read [`get_connectors`](Self::get_connectors) after
     /// adding it. It reads the current values of the connector, which may be newer than the change that called it:
     /// fast changes of one connector may come as one call. When the change is a connection error,
     /// [`MessageConnector::get_last_error`] returns that error in the call already.
@@ -788,10 +788,10 @@ impl DXEndpoint {
     /// The SDK calls all the connector listeners of the process on one thread of its own, one call at a time, so `f`
     /// should return quickly. Inside `f` the getters of the connector, [`get_connectors`](Self::get_connectors),
     /// [`connect`](Self::connect), [`disconnect`](Self::disconnect), [`close`](Self::close) and removing a listener
-    /// work; the `await_*` calls return [`Error::InCallback`]. A panic in `f` is caught and goes to
-    /// [`ErrorManager`](crate::ErrorManager); the listener stays active. The listener stays until it is removed or
-    /// the last owner of the endpoint is dropped; a closure that owns the endpoint, its feed or its publisher keeps it
-    /// open. Added to a closed endpoint, it is never called.
+    /// work; the `await_*` calls and [`MessageConnector::stop_and_wait`] return [`Error::InCallback`]. A panic in `f`
+    /// is caught and goes to [`ErrorManager`](crate::ErrorManager); the listener stays active. The listener stays until
+    /// it is removed or the last owner of the endpoint is dropped; a closure that owns the endpoint, its feed or its
+    /// publisher keeps it open. Added to a closed endpoint, it is never called.
     ///
     /// ```no_run
     /// use dxfeed_graal::DXEndpoint;
