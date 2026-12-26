@@ -141,7 +141,7 @@ pub mod feature {
     pub const ORCS_REQUEST_TIMEOUTS: &str = "orcs_request_timeouts";
     /// The reading of instrument profiles as a promise, with timeouts and a cancel.
     pub const IPF_READ_PROMISE: &str = "ipf_read_promise";
-    /// The filter of the symbols of an instrument profile source.
+    /// The filter of the symbols of an instrument profile source: [`IpfSymbolFilter`](crate::ipf::IpfSymbolFilter).
     pub const IPF_SYMBOL_FILTER: &str = "ipf_symbol_filter";
 }
 

@@ -252,9 +252,12 @@ impl DXFeedFilterTracker {
         Ok(DXFeedFilter { handle })
     }
 
-    /// Adds `listener`, called after each update of the filter on a thread of the SDK that updates it
-    /// (`addListener`); [`get_current_filter`](Self::get_current_filter) returns the new version. Fast updates may
-    /// come as one call. The tracker of a filter that is not dynamic never calls it.
+    /// Adds `listener`, called after each update of the filter (`addListener`);
+    /// [`get_current_filter`](Self::get_current_filter) returns the new version. It is called on the thread that updates
+    /// the filter: a thread of the SDK, or the caller of
+    /// [`IpfSymbolFilter::update`](crate::ipf::IpfSymbolFilter::update) or
+    /// [`force_update`](crate::ipf::IpfSymbolFilter::force_update). Fast updates may come as one call. The tracker of a
+    /// filter that is not dynamic never calls it.
     #[doc(alias = "addListener")]
     pub fn add_listener(&self, listener: impl FnMut() + Send + 'static) -> Result<ListenerId> {
         let t = self.handle.as_ptr();
