@@ -134,7 +134,8 @@ pub mod feature {
     /// The tape writer (the module `tape` with the cargo feature `experimental`); the module tells the same without
     /// the isolate. It is experimental in the SDK.
     pub const TAPE_WRITER: &str = "tape_writer";
-    /// The control of a message connector through its handle: start, stop, restart, reconnect and the reconnect delay.
+    /// The control of a message connector: start, stop, restart, reconnect and the reconnect delay
+    /// ([`MessageConnector::start`](crate::MessageConnector::start) and others).
     pub const MESSAGE_CONNECTOR_CONTROL: &str = "message_connector_control";
     /// The timeouts of the requests to the ORCS price level service.
     pub const ORCS_REQUEST_TIMEOUTS: &str = "orcs_request_timeouts";

@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use dxfeed_graal_sys as sys;
 
@@ -55,7 +56,8 @@ pub enum MessageConnectorState {
     Connecting,
     /// At least one of its connections is established; a server socket connector accepts connections.
     Connected,
-    /// Stopped: replaced by a connect of its endpoint to another address, or its endpoint disconnected or closed.
+    /// Stopped: by [`MessageConnector::stop`], replaced by a connect of its endpoint to another address, or its
+    /// endpoint disconnected or closed.
     Disconnected,
 }
 
@@ -298,6 +300,18 @@ impl ConnectionError {
 /// and no current addresses, and keeps its name, kind, address and statistics. Cloning it is cheap, and a clone reads
 /// the same connector.
 ///
+/// # Control
+///
+/// [`start`](Self::start), [`stop`](Self::stop), [`stop_and_wait`](Self::stop_and_wait), [`restart`](Self::restart),
+/// [`reconnect`](Self::reconnect) and [`set_reconnect_delay`](Self::set_reconnect_delay) act on this connector only.
+/// The endpoint keeps a stopped connector in its list, and the state of the endpoint follows its connectors: with all
+/// of them stopped it is [`NotConnected`](crate::State::NotConnected). A stopped connector starts again only through
+/// its own `start`, `restart` or `reconnect`: a [`reconnect`](crate::DXEndpoint::reconnect) of the endpoint and a
+/// [`connect`](crate::DXEndpoint::connect) to the same address leave it stopped.
+///
+/// A connector that its endpoint closed, by a connect to another address, a disconnect or a close, cannot start again:
+/// the calls succeed and change nothing but the reconnect delay.
+///
 /// ```no_run
 /// use dxfeed_graal::DXEndpoint;
 ///
@@ -522,6 +536,86 @@ impl MessageConnector {
             active_connection_count: stats.active_connection_count,
             closed_connection_count: stats.closed_connection_count,
         })
+    }
+
+    /// Starts the connector if it is stopped: it connects, or listens, again with the address and the settings it had.
+    /// A started connector does not change, and one that its endpoint closed stays stopped; see
+    /// [Control](Self#control).
+    pub fn start(&self) -> Result<()> {
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_start(t, c) })
+    }
+
+    /// Stops the connector: it closes its connections, a server also stops listening, and it does not reconnect until
+    /// it is started again; see [Control](Self#control).
+    ///
+    /// The call does not wait for the threads of the connector to end. To wait for them, call
+    /// [`stop_and_wait`](Self::stop_and_wait) instead of this method, not after it.
+    pub fn stop(&self) -> Result<()> {
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_stop(t, c) })
+    }
+
+    /// Stops the connector as [`stop`](Self::stop) does and waits until its threads that read and write the
+    /// connections end. On a connector that is stopped already it returns at once, while the threads may still be
+    /// ending.
+    ///
+    /// Inside a listener or a login handler it returns [`Error::InCallback`] and stops nothing: it could wait for the
+    /// thread that runs the callback. For the same reason a callback must not wait for another thread that makes this
+    /// call.
+    #[doc(alias = "stopAndWait")]
+    pub fn stop_and_wait(&self) -> Result<()> {
+        if isolate::in_callback() {
+            return Err(Error::InCallback);
+        }
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_stopAndWait(t, c) })
+    }
+
+    /// Stops the connector and starts it again, so its connections are closed and opened anew; a stopped connector is
+    /// started, but one that its endpoint closed stays stopped; see [Control](Self#control).
+    pub fn restart(&self) -> Result<()> {
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_restart(t, c) })
+    }
+
+    /// Closes the connections of the connector and connects again; a stopped connector is started, unlike by
+    /// [`DXEndpoint::reconnect`](crate::DXEndpoint::reconnect). One that its endpoint closed stays stopped; see
+    /// [Control](Self#control).
+    pub fn reconnect(&self) -> Result<()> {
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_reconnect(t, c) })
+    }
+
+    /// The reconnect delay: the minimum time between the starts of two connects, after a failed connect or a dropped
+    /// connection.
+    ///
+    /// QD waits for the rest of the delay, extended randomly up to twice, so that clients do not reconnect all at
+    /// once. A connection that lasted longer than the delay is connected again without a pause.
+    #[doc(alias = "getReconnectDelay")]
+    pub fn get_reconnect_delay(&self) -> Result<Duration> {
+        let c = self.as_ptr();
+        let mut millis = 0;
+        // SAFETY: the connector is live and the out-pointer is valid for writes.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_getReconnectDelay(t, c, &mut millis) })?;
+        Ok(Duration::from_millis(millis.max(0) as u64))
+    }
+
+    /// Sets the [reconnect delay](Self::get_reconnect_delay), in whole milliseconds.
+    ///
+    /// A new delay restarts a started connector, so its connections are closed and opened anew; the same delay changes
+    /// nothing.
+    #[doc(alias = "setReconnectDelay")]
+    pub fn set_reconnect_delay(&self, delay: Duration) -> Result<()> {
+        let millis = i64::try_from(delay.as_millis()).unwrap_or(i64::MAX);
+        let c = self.as_ptr();
+        // SAFETY: the connector is live.
+        call(|t| unsafe { sys::dxfg_v4_MessageConnector_setReconnectDelay(t, c, millis) })
     }
 
     /// The last connection error of the connector: its newest failed connect or dropped connection, or `None` when it
