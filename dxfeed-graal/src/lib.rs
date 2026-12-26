@@ -250,6 +250,8 @@ pub mod orcs;
 mod promise;
 mod publisher;
 pub mod qds;
+#[cfg(feature = "experimental")]
+pub mod qtp;
 pub mod redact;
 pub(crate) mod request;
 pub mod schedule;
@@ -259,6 +261,10 @@ mod subscription_controller;
 mod symbol;
 pub mod system;
 #[cfg(feature = "experimental")]
+#[deprecated(
+    since = "2.0.0",
+    note = "use the module `qtp`; the next release does not have this one"
+)]
 pub mod tape;
 mod terminate;
 mod time_format;

@@ -30,9 +30,9 @@ pub enum Error {
     /// A Rust output failed, e.g. the writer given to
     /// [`InstrumentProfileWriter::write`](crate::ipf::InstrumentProfileWriter::write).
     Io(Arc<std::io::Error>),
-    /// The tape writer failed ([`tape`](crate::tape), with the cargo feature `experimental`).
+    /// The QTP writer failed ([`qtp`](crate::qtp), with the cargo feature `experimental`).
     #[cfg(feature = "experimental")]
-    Tape(crate::tape::TapeError),
+    Qtp(crate::qtp::QtpError),
     /// The loaded SDK library has another advanced revision than the headers this crate was built for, so its
     /// experimental functions may not be the ones this crate calls (with the cargo feature `experimental`). The isolate
     /// does not start, and every call returns this error.
@@ -57,7 +57,7 @@ impl fmt::Display for Error {
             Error::IsolateCreated => f.write_str("the isolate has already been created"),
             Error::Io(_) => f.write_str("the output failed"),
             #[cfg(feature = "experimental")]
-            Error::Tape(e) => e.fmt(f),
+            Error::Qtp(e) => e.fmt(f),
             #[cfg(feature = "experimental")]
             Error::LibraryMismatch { version, revision } => write!(
                 f,
