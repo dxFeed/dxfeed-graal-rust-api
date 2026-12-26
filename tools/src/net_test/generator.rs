@@ -320,7 +320,6 @@ mod tests {
         let publish = PublishCounters::default();
         // A batch every 7 s: the first one goes at once, the loop waits on the limiter for the second.
         let limiter = ScheduleLimiter::new(1, 7, &stop);
-        let start = Instant::now();
         std::thread::scope(|scope| {
             let generator = scope.spawn(|| {
                 run_generator(
@@ -333,11 +332,16 @@ mod tests {
                     |_| Ok::<(), ()>(()),
                 )
             });
+            // A loaded machine may start the thread late: the stop comes after the first batch, not after a fixed time.
+            while counters.records.load(Ordering::Relaxed) == 0 && !generator.is_finished() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
             std::thread::sleep(Duration::from_millis(100));
+            let stopped = Instant::now();
             stop.request();
             assert_eq!(generator.join().unwrap(), Ok(()));
+            assert!(stopped.elapsed() < Duration::from_secs(5));
         });
-        assert!(start.elapsed() < Duration::from_secs(5));
         assert_eq!(counters.records.load(Ordering::Relaxed), 7);
     }
 }
