@@ -3,7 +3,7 @@
 //!
 //! A [`HistoryEndpoint`] is built by a [`HistoryEndpointBuilder`] with the address of the service and the credentials:
 //! a user name and a password or an authentication token. Each request blocks until the response is read; its async
-//! variant, [`get_time_series_async`](HistoryEndpoint::get_time_series_async), runs it on a thread of its own.
+//! variant, [`get_time_series_async`](HistoryEndpoint::get_time_series_async), gives a future and can be cancelled.
 //!
 //! ```no_run
 //! use dxfeed_graal::TimeFormat;
@@ -25,16 +25,18 @@
 
 use std::ffi::CString;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
+use std::time::Duration;
 
 use dxfeed_graal_sys as sys;
 
+use crate::Executor;
 use crate::error::{Error, Result, c_string};
 use crate::event::sdk_event::{needs_candle_symbol, take_events};
 use crate::event::{EventKind, TimeSeriesEvent};
 use crate::handle::Handle;
 use crate::isolate::call;
-use crate::request::RequestFuture;
+use crate::request::{RequestFuture, timeout_millis};
 use crate::symbol::{Symbol, SymbolArena};
 
 /// The compression of the responses of the history service (`HistoryEndpoint.Compression`).
@@ -86,16 +88,11 @@ impl Format {
 /// A client of the history service, which returns the time series events of a symbol for a period
 /// (`HistoryEndpoint`).
 ///
-/// Requests of one endpoint run one at a time, since the Java endpoint is not thread-safe; build an endpoint per
-/// thread for parallel requests.
+/// The blocking requests of one endpoint run one at a time; build an endpoint per thread, or use the async requests,
+/// for parallel ones.
 pub struct HistoryEndpoint {
-    /// Shared with the threads of the async requests.
-    inner: Arc<EndpointInner>,
-}
-
-struct EndpointInner {
     handle: Handle<sys::dxfg_v4_history_endpoint_t>,
-    /// Held during a request.
+    /// Held during a blocking request.
     request: Mutex<()>,
 }
 
@@ -108,8 +105,8 @@ impl HistoryEndpoint {
 
     /// The events of type `E` of `symbol` within the time range, in milliseconds since the Unix epoch
     /// (`getTimeSeries`). The request blocks until the response is read and parsed; a failed request, such as one to
-    /// an unreachable address, returns [`Error::Java`]. The service gets the range to the second, in the local time
-    /// zone.
+    /// an unreachable address, returns [`Error::Java`], and so does one that a [timeout](HistoryEndpointBuilder) ends.
+    /// The service gets the range to the second, in the local time zone.
     ///
     /// A string symbol of [`Candle`](crate::event::Candle)s is sent as a candle symbol, such as `IBM{=h}`.
     #[doc(alias = "getTimeSeries")]
@@ -121,12 +118,8 @@ impl HistoryEndpoint {
     ) -> Result<Vec<E>> {
         let mut arena = SymbolArena::new();
         let symbol = arena.symbol(&symbol.into(), needs_candle_symbol(E::TYPE))?;
-        let e = self.inner.handle.as_ptr();
-        let _request = self
-            .inner
-            .request
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let e = self.handle.as_ptr();
+        let _request = crate::lock(&self.request);
         // SAFETY: the endpoint and the symbol are live; the SDK only reads the symbol. The out-pointer is valid for
         // writes.
         take_events(|t, out| unsafe {
@@ -135,11 +128,12 @@ impl HistoryEndpoint {
         .map(Option::unwrap_or_default)
     }
 
-    /// [`get_time_series`](Self::get_time_series) on a thread of its own: the future of its result, which does not
-    /// block the task that awaits it (as `GetTimeSeriesAsync` of the .NET API).
+    /// The future of the result of [`get_time_series`](Self::get_time_series), which does not block the task that
+    /// awaits it (`getTimeSeriesPromise`).
     ///
-    /// The request runs one at a time with the other requests of the endpoint and keeps the endpoint until it ends, so
-    /// dropping the endpoint meanwhile does not fail it. Dropping the future drops the result, not the request
+    /// The request starts at once on the executor of the endpoint
+    /// ([`with_executor`](HistoryEndpointBuilder::with_executor)), at the same time as other requests, and dropping the
+    /// endpoint meanwhile does not fail it. Dropping the future cancels the request and closes its connection
     /// ([`RequestFuture`]).
     ///
     /// ```no_run
@@ -151,6 +145,7 @@ impl HistoryEndpoint {
     ///     endpoint.get_time_series_async::<Candle>("IBM{=h}", from, to).await
     /// }
     /// ```
+    #[doc(alias = "getTimeSeriesPromise")]
     #[doc(alias = "GetTimeSeriesAsync")]
     pub fn get_time_series_async<E: TimeSeriesEvent + EventKind + Send + 'static>(
         &self,
@@ -158,11 +153,26 @@ impl HistoryEndpoint {
         from_time: i64,
         to_time: i64,
     ) -> RequestFuture<Vec<E>> {
-        let endpoint = HistoryEndpoint {
-            inner: self.inner.clone(),
-        };
         let symbol = symbol.into();
-        RequestFuture::spawn(move || endpoint.get_time_series(symbol, from_time, to_time))
+        RequestFuture::from_promise(
+            || {
+                let mut arena = SymbolArena::new();
+                let symbol = arena.symbol(&symbol, needs_candle_symbol(E::TYPE))?;
+                let (e, class) = (self.handle.as_ptr(), E::TYPE.to_sys());
+                // SAFETY: the endpoint and the symbol are live; the SDK only reads the symbol during the call. The
+                // out-pointer is valid for writes, and a promise of events starts with its base, the promise.
+                Handle::create(|t, out: *mut *mut sys::dxfg_v4_promise_t| unsafe {
+                    let out = out.cast::<*mut sys::dxfg_v4_promise_events_t>();
+                    sys::dxfg_v4_HistoryEndpoint_getTimeSeriesPromise(t, e, class, symbol, from_time, to_time, out)
+                })
+            },
+            |promise| {
+                let promise = promise.cast::<sys::dxfg_v4_promise_events_t>();
+                // SAFETY: the promise of events is live and the out-pointer is valid for writes.
+                take_events(|t, out| unsafe { sys::dxfg_v4_Promise_List_EventType_getResult(t, promise, out) })
+                    .map(Option::unwrap_or_default)
+            },
+        )
     }
 }
 
@@ -182,6 +192,9 @@ pub struct HistoryEndpointBuilder {
     auth_token: Option<String>,
     compression: Compression,
     format: Format,
+    connect_timeout: Option<Duration>,
+    read_timeout: Option<Duration>,
+    executor: Option<Executor>,
 }
 
 impl HistoryEndpointBuilder {
@@ -228,6 +241,35 @@ impl HistoryEndpointBuilder {
         self
     }
 
+    /// The timeout for establishing the connection of a request (`withConnectTimeout`): it is rounded up to whole
+    /// milliseconds, and zero means no timeout. The default is 30 seconds, or the value of the system property
+    /// `com.devexperts.io.URLInputStream.connectTimeout` in milliseconds.
+    #[doc(alias = "withConnectTimeout")]
+    pub fn with_connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = Some(timeout);
+        self
+    }
+
+    /// The timeout for each read of the response (`withReadTimeout`): a request fails when the service sends nothing
+    /// for this long, and its whole duration is not limited. It is rounded up to whole milliseconds, and zero means no
+    /// timeout. The default is 60 seconds, or the value of the system property
+    /// `com.devexperts.io.URLInputStream.readTimeout` in milliseconds.
+    #[doc(alias = "withReadTimeout")]
+    pub fn with_read_timeout(mut self, timeout: Duration) -> Self {
+        self.read_timeout = Some(timeout);
+        self
+    }
+
+    /// The executor of the async requests (`withExecutor`). A request holds a thread of it until it ends, so its size
+    /// limits the requests that run at once; on a [`ManualExecutor`](crate::ManualExecutor) a request runs when the
+    /// executor processes its tasks. The default is a pool of the SDK with at most 16 threads, which all the
+    /// endpoints share.
+    #[doc(alias = "withExecutor")]
+    pub fn with_executor(mut self, executor: &Executor) -> Self {
+        self.executor = Some(executor.clone());
+        self
+    }
+
     /// A new endpoint with the settings (`build`). Returns [`Error::InvalidArgument`] without an address or with a
     /// NUL byte in a setting.
     pub fn build(&self) -> Result<HistoryEndpoint> {
@@ -262,13 +304,24 @@ impl HistoryEndpointBuilder {
         let format = self.format.to_sys();
         // SAFETY: the builder is live.
         call(|t| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_withFormat(t, b, format) })?;
+        if let Some(timeout) = self.connect_timeout.map(timeout_millis) {
+            // SAFETY: the builder is live.
+            call(|t| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_withConnectTimeout(t, b, timeout) })?;
+        }
+        if let Some(timeout) = self.read_timeout.map(timeout_millis) {
+            // SAFETY: the builder is live.
+            call(|t| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_withReadTimeout(t, b, timeout) })?;
+        }
+        if let Some(executor) = &self.executor {
+            let e = executor.handle.as_ptr();
+            // SAFETY: the builder and the executor are live; the SDK does not take the handle of the executor.
+            call(|t| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_withExecutor(t, b, e) })?;
+        }
         // SAFETY: the builder is live and the out-pointer is valid for writes.
         let handle = Handle::create(|t, out| unsafe { sys::dxfg_v4_HistoryEndpoint_Builder_build(t, b, out) })?;
         Ok(HistoryEndpoint {
-            inner: Arc::new(EndpointInner {
-                handle,
-                request: Mutex::new(()),
-            }),
+            handle,
+            request: Mutex::new(()),
         })
     }
 }
@@ -288,6 +341,8 @@ impl fmt::Debug for HistoryEndpointBuilder {
             .field("user_name", &self.user_name)
             .field("compression", &self.compression)
             .field("format", &self.format)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("read_timeout", &self.read_timeout)
             .finish_non_exhaustive()
     }
 }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use dxfeed_graal::event::{CandleSymbol, Order, OrderSource, Side};
 use dxfeed_graal::orcs::{AuthOrderSource, PriceLevelChecker, PriceLevelService};
-use dxfeed_graal::{Error, Result, system};
+use dxfeed_graal::{Error, Result};
 use support::block_on;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -61,11 +61,36 @@ fn a_gap_above_the_bound_is_not_valid() {
     assert!(PriceLevelChecker::validate(&orders, 3 * MINUTE, false).unwrap());
 }
 
+/// A client of an address where nothing listens, whose requests wait for the connection a second, not a minute.
+fn unreachable_service() -> PriceLevelService {
+    let service = PriceLevelService::new("127.0.0.1:1").unwrap();
+    service.set_request_sending_timeout(Duration::from_secs(1)).unwrap();
+    service.set_request_running_timeout(Duration::from_secs(1)).unwrap();
+    service
+}
+
+#[test]
+fn close_fails_a_request_without_a_timeout() {
+    let symbol = CandleSymbol::value_of("AAPL{=d,gr=s}").unwrap();
+    // No limit, and the longest one: the requests go on after the second that the other tests wait.
+    let requests = [Duration::ZERO, Duration::MAX].map(|timeout| {
+        let service = unreachable_service();
+        service.set_request_sending_timeout(timeout).unwrap();
+        service.set_request_running_timeout(timeout).unwrap();
+        let quotes = service.get_quotes_async(&symbol, 0, 1, None);
+        (timeout, service, quotes)
+    });
+    std::thread::sleep(Duration::from_secs(4));
+    for (timeout, service, quotes) in requests {
+        assert!(!quotes.is_done(), "{timeout:?}");
+        service.close().unwrap();
+        assert_rmi_error(block_on(quotes));
+    }
+}
+
 #[test]
 fn an_unreachable_service_reports_errors() {
-    // A request waits for the connection a minute by default.
-    system::set_property("com.devexperts.rmi.RequestSendingTimeout", "1000").unwrap();
-    let service = PriceLevelService::new("127.0.0.1:1").unwrap();
+    let service = unreachable_service();
     let symbol = CandleSymbol::value_of("AAPL{=d,gr=s}").unwrap();
     let start = Instant::now();
     assert_rmi_error(service.get_orders(&symbol, OrderSource::NTV, 0, 1, Some("test")));
@@ -89,8 +114,7 @@ fn an_unreachable_service_reports_errors() {
 
 #[test]
 fn async_requests_report_the_errors_of_their_threads() {
-    system::set_property("com.devexperts.rmi.RequestSendingTimeout", "1000").unwrap();
-    let service = PriceLevelService::new("127.0.0.1:1").unwrap();
+    let service = unreachable_service();
     let symbol = CandleSymbol::value_of("AAPL{=d,gr=s}").unwrap();
     let orders = service.get_orders_async(&symbol, OrderSource::NTV, 0, 1, Some("test"));
     let quotes = service.get_quotes_async(&symbol, 0, 1, None);

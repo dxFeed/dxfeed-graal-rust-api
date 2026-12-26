@@ -992,3 +992,44 @@ pub fn serve_http(bodies: Vec<Vec<u8>>) -> (String, thread::JoinHandle<Vec<Strin
     });
     (address, serve)
 }
+
+/// A loopback HTTP server that reads the requests of its connections and never answers them.
+pub struct SilentServer {
+    /// `http://127.0.0.1:<port>`.
+    pub address: String,
+    /// Tells of each request that the server has read.
+    pub requested: Receiver<()>,
+    /// Tells of each connection that the client has closed after its request.
+    pub closed: Receiver<()>,
+}
+
+impl SilentServer {
+    /// A server that takes `connections` connections.
+    pub fn new(connections: usize) -> Self {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://127.0.0.1:{}", server.local_addr().unwrap().port());
+        let ((request, requested), (close, closed)) = (mpsc::channel(), mpsc::channel());
+        thread::spawn(move || {
+            for _ in 0..connections {
+                let (mut stream, _) = server.accept().unwrap();
+                let (request, close) = (request.clone(), close.clone());
+                thread::spawn(move || {
+                    let (mut head, mut byte) = (Vec::new(), [0]);
+                    while !head.ends_with(b"\r\n\r\n") {
+                        stream.read_exact(&mut byte).unwrap();
+                        head.push(byte[0]);
+                    }
+                    let _ = request.send(());
+                    // The client sends nothing more: the read ends when it closes or resets the connection.
+                    assert!(!matches!(stream.read(&mut byte), Ok(1)));
+                    let _ = close.send(());
+                });
+            }
+        });
+        SilentServer {
+            address,
+            requested,
+            closed,
+        }
+    }
+}

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use dxfeed_graal::event::{Order, OrderSource, Quote, Side, TimeAndSale};
 use dxfeed_graal::event_queue::SharedEventQueue;
 use dxfeed_graal::history::HistoryEndpoint;
+use dxfeed_graal::ipf::InstrumentProfileReader;
 use dxfeed_graal::model::{IndexedTxModel, MarketDepthModel};
 use dxfeed_graal::{Error, ErrorManager, EventStream, Promise, Promises, StreamOptions, system};
 use support::{CountingWaker, Hub, block_on_with, is_child, poll_with, quote, quote_with_bid, run_child};
@@ -210,10 +211,17 @@ fn child_shutdown_ends_pending_requests() {
     let waker = CountingWaker::new();
     let mut held = endpoint.get_time_series_async::<TimeAndSale>("IBM", 0, 1);
     assert!(poll_with(&mut held, &waker).is_pending());
+    let address = format!("http://{}/profiles.ipf", server.local_addr().unwrap());
+    let mut read = InstrumentProfileReader::new().unwrap().read_from_file_async(&address);
+    assert!(poll_with(&mut read, &waker).is_pending());
 
     system::shutdown().unwrap();
 
-    assert_eq!(waker.total(), 1);
+    assert_eq!(waker.total(), 2);
+    assert!(matches!(
+        poll_with(&mut read, &waker),
+        Poll::Ready(Err(Error::ShutDown))
+    ));
     assert!(held.is_done());
     assert!(matches!(
         poll_with(&mut held, &waker),
