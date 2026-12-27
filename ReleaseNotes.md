@@ -11,9 +11,9 @@
       gives to a logging handler. Its own log on the console or in `log.file` is not covered.
     * The library is built at `-O3`: it publishes and receives events with less CPU, and has about 94 MB instead of 55
       MB (macOS x64 stays at 66 MB). The README tells how to use the smaller `compact` archive.
-    * The tape writer (cargo feature `experimental`) takes the options of compressed and split tapes, time files and
-      the message type of a tape, and has the records `Message` and `Configuration`; `SerialType::SerialObject` is the
-      type of their objects.
+    * The tape writer, now the QTP writer (cargo feature `experimental`, see MDAPI-832), takes the options of
+      compressed and split tapes, time files and the message type of a tape, and has the records `Message` and
+      `Configuration`; `SerialType::SerialObject` is the type of their objects.
     * New names in `system::feature`: `MESSAGE_CONNECTOR_CONTROL`, `ORCS_REQUEST_TIMEOUTS`, `IPF_READ_PROMISE` and
       `IPF_SYMBOL_FILTER`.
 * **\[MDAPI-829]\[RUST]** Control of a message connector: `MessageConnector::start`, `stop`, `stop_and_wait`,
@@ -58,6 +58,12 @@
 
 * Migration from 1.x:
     * Match the five enums above with a wildcard arm. In a poll loop, treat an unknown `PollResult` as `NoEvents`.
+    * Keep the `RequestFuture` of a history request or of a profile read until it is ready if the request has to finish:
+      dropping it now cancels the request.
+    * If the async requests of one `HistoryEndpoint` have to run one after another, give it an executor with one thread
+      (`HistoryEndpointBuilder::with_executor`).
+    * After an `_async` read of an `InstrumentProfileReader`, do not rely on `get_last_modified` and `was_complete`:
+      the blocking `read_from_file*` methods update them.
     * Raw bindings: call `dxfg_v4_DXEndpoint_createWithRole` instead of `dxfg_v4_DXEndpoint_getInstanceWithRole`; it
       does the same. Call the `dxfg_v4_qtp_*` twins of the `dxfg_v4_tape_*` functions, with the types and the
       constants of the same prefix.
@@ -65,6 +71,8 @@
       roles `STREAM_FEED`, `STREAM_PUBLISHER` and `LOCAL_HUB` too. To keep such an endpoint without it, set the opposite
       value with `DXEndpointBuilder::with_property`, which takes precedence.
     * Remove the feature `experimental` from the dependency if only `LoginHandler` needed it.
+    * Replace the names of `tape` with those of `qtp` and `Error::Tape` with `Error::Qtp`. Write `tape:` before the
+      name of a tape file that looks like `host:port` or `:port`, or that is in parentheses.
     * Look up a record of the QTP writer by name (`QtpRecord::find`) instead of keeping its `index()`: the numbers
       changed. Skip `Message` and `Configuration` when you write all the records into a text tape.
 
