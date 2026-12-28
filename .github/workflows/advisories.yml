@@ -1,0 +1,37 @@
+# Copyright (c) 2026 Devexperts LLC.
+# SPDX-License-Identifier: MPL-2.0
+
+name: Advisories
+
+# The RustSec advisories against the lockfile of main, weekly: CI checks them only when the code changes, so without
+# this run an advisory published in a quiet period stays unnoticed. GitHub mails a failure to the last editor of the
+# schedule, and turns the schedule off after 60 days without a commit in the repository.
+on:
+  schedule:
+    # Mondays, 05:23 UTC: away from the start of the hour, when GitHub delays or drops the runs.
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  # A change of this file is tried before it is on main.
+  pull_request:
+    paths: [ .github/workflows/advisories.yml ]
+
+permissions:
+  contents: read
+
+env:
+  # The toolchain of build.yml, which the container of the action installs: its own is older.
+  RUSTUP_TOOLCHAIN: 1.99.1
+
+jobs:
+  advisories:
+    name: advisories
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The same check as in the lint job of build.yml; the settings are in deny.toml.
+      - name: advisories
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          command: check advisories

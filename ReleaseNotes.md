@@ -1,3 +1,16 @@
+## v2.1.0
+
+* **\[MDAPI-848]\[RUST]** **Removed:** the module `tape` (cargo feature `experimental`), whose names are deprecated
+  since 2.0.0. See the steps below.
+* **\[MDAPI-848]\[RUST]** CI: the RustSec advisories are checked weekly on main, not only when the code changes.
+
+### For integrators
+
+* Migration from 2.0:
+    * Replace the names of the module `tape` with those of `qtp`: `TapeWriter` is `QtpWriter`, `TapeRecord` is
+      `QtpRecord`, `TapeField` is `QtpField<'static>`, `TapeValue` is `QtpValue`, `TapeError` is `QtpError` and
+      `TapeErrorCode` is `QtpErrorCode`. The other names are the same in both modules.
+
 ## v2.0.0
 
 * **\[MDAPI-828]\[RUST]** Migrated to dxFeed Graal Native SDK 3.21.1 (QDS 3.360):

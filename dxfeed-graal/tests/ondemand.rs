@@ -10,6 +10,13 @@ use dxfeed_graal::{DXEndpoint, Role};
 
 type Change = (Option<String>, PropertyValue, PropertyValue, thread::ThreadId);
 
+/// An address of the on-demand service where nothing listens. The service writes its cache file when the endpoint is
+/// closed, by default to the working directory, the source tree here: it goes to the build folder instead.
+fn on_demand_address() -> String {
+    let cache_dir = env!("CARGO_TARGET_TMPDIR").replace('\\', "/");
+    format!("(ondemand:127.0.0.1:1[fileCachePath={cache_dir}])")
+}
+
 /// A listener that sends each change with the thread that got it.
 fn listener(sender: mpsc::Sender<Change>) -> impl FnMut(Option<&str>, PropertyValue, PropertyValue) + Send + 'static {
     move |name, old, new| {
@@ -67,7 +74,7 @@ fn stop_and_clear_and_stop_and_resume_switch_the_clear_mode() {
 fn an_on_demand_address_supports_the_replay() {
     // Nothing listens there: the replay is supported, but no data comes.
     let endpoint = DXEndpoint::create_with_role(Role::OnDemandFeed).unwrap();
-    endpoint.connect("(ondemand:127.0.0.1:1)").unwrap();
+    endpoint.connect(&on_demand_address()).unwrap();
     let service = OnDemandService::get_instance_for(&endpoint).unwrap();
     assert!(service.is_replay_supported().unwrap());
     service.replay_with_speed(1_273_175_268_000, 2.0).unwrap();
@@ -102,7 +109,7 @@ fn a_change_of_the_clear_mode_alone_is_not_reported() {
 #[test]
 fn a_listener_gets_the_changes_of_the_replay() {
     let endpoint = DXEndpoint::create_with_role(Role::OnDemandFeed).unwrap();
-    endpoint.connect("(ondemand:127.0.0.1:1)").unwrap();
+    endpoint.connect(&on_demand_address()).unwrap();
     let service = OnDemandService::get_instance_for(&endpoint).unwrap();
     let (sender, receiver) = mpsc::channel();
     let id = service.add_property_change_listener(listener(sender)).unwrap();
@@ -151,7 +158,7 @@ fn a_listener_gets_the_changes_of_the_replay() {
 #[test]
 fn a_panicking_listener_stays() {
     let endpoint = DXEndpoint::create_with_role(Role::OnDemandFeed).unwrap();
-    endpoint.connect("(ondemand:127.0.0.1:1)").unwrap();
+    endpoint.connect(&on_demand_address()).unwrap();
     let service = OnDemandService::get_instance_for(&endpoint).unwrap();
     let (sender, receiver) = mpsc::channel();
     let mut first = true;
