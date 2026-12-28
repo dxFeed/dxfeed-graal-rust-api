@@ -60,6 +60,10 @@ request that touches it, the setup action, `xtask`, the tools, the samples, the 
 `ReleaseNotes.md` or the root manifest: it builds and checks the Tools and Samples archives of every platform and
 publishes nothing. Its toolchain (`RUSTUP_TOOLCHAIN`) is the one of `build.yml`; change them together.
 
+The advisories workflow (`.github/workflows/advisories.yml`) checks the RustSec advisories of the dependencies on main
+weekly, as the lint job of CI does when the code changes. A failure asks for an update of the crate, or for an entry in
+`deny.toml` with the reason if the advisory does not apply. Its toolchain is the one of `build.yml` too.
+
 Dependabot (`.github/dependabot.yml`) proposes the updates of the actions and the cargo dependencies weekly. Two pins
 are updated by hand:
 - the Oracle Linux 8 image of the release (`container` in `release.yml`), pinned by the digest of its multi-platform

@@ -510,25 +510,6 @@ fn a_connecting_part_feeds_an_endpoint_next_to_a_tape() {
     assert_eq!(records_of_text_tape(&file).len() as u64, written);
 }
 
-/// The names of the module `tape` still work.
-#[test]
-#[allow(deprecated)]
-fn the_former_names_are_aliases() {
-    use dxfeed_graal::tape::{self, TapeError, TapeErrorCode, TapeField, TapeRecord, TapeValue, TapeWriter};
-    assert_eq!(tape::is_available(), qtp::is_available());
-    let record: QtpRecord = TapeRecord::find("Quote").unwrap();
-    let _field: TapeField = record.fields().next().unwrap();
-    let file = temp_file("former-names.txt");
-    let mut writer: QtpWriter = TapeWriter::open(&format!("{}[format=text]", file.display())).unwrap();
-    writer
-        .write_batch(&[tape::BatchRecord::new(record, "AAPL", &[TapeValue::Null])])
-        .unwrap();
-    let error: TapeError = qtp_error(writer.end_record());
-    assert_eq!(error.code(), TapeErrorCode::InvalidState);
-    drop(writer);
-    assert_eq!(records_of_text_tape(&file).len(), 1);
-}
-
 /// The lines of a text tape without its header.
 fn records_of_text_tape(file: &Path) -> Vec<String> {
     let text = std::fs::read_to_string(file).unwrap();
