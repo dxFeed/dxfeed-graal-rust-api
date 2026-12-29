@@ -10,6 +10,8 @@
     * README.md is shorter: the samples are listed in `samples/README.md` and the supported features in
       `docs/FEATURES.md`; the Async section leads to the crate documentation.
     * The links and the logo of README.md work on crates.io and docs.rs too.
+* **\[MDAPI-855]\[RUST]** CI: the packaging jobs of the release workflow have names of their own, so that they no longer
+  pass for the required checks of the same platform.
 
 ### For integrators
 
