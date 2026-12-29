@@ -20,6 +20,29 @@ use crate::isolate::{Thread, call};
 /// share one executor.
 ///
 /// The threads of a pool are daemon threads that live until the process exits: the SDK cannot shut a pool down.
+///
+/// # Examples
+///
+/// Two endpoints whose listeners share a pool of two threads:
+///
+/// ```no_run
+/// use dxfeed_graal::event::Quote;
+/// use dxfeed_graal::{DXEndpoint, Executor};
+///
+/// let executor = Executor::new_fixed_thread_pool(2, "market-data")?;
+/// let first = DXEndpoint::new_builder().with_executor(&executor).build()?;
+/// let second = DXEndpoint::new_builder().with_executor(&executor).build()?;
+/// let subscription = first.get_feed().create_subscription::<Quote>()?;
+/// subscription.add_event_listener(|quotes| {
+///     // On a thread of the pool.
+///     quotes.for_each(|quote| println!("{quote}"));
+/// })?;
+/// subscription.add_symbols(["AAPL"])?;
+/// first.connect("demo.dxfeed.com:7300")?;
+/// // The listeners of the subscriptions of `second` run on the same two threads.
+/// second.connect("demo.dxfeed.com:7300")?;
+/// # Ok::<(), dxfeed_graal::Error>(())
+/// ```
 #[derive(Clone)]
 pub struct Executor {
     pub(crate) handle: Arc<Handle<sys::dxfg_v4_executor_t>>,
@@ -76,6 +99,34 @@ impl Executor {
 /// [`DXEndpoint::close_and_await_termination`](crate::DXEndpoint::close_and_await_termination) and
 /// [`system::shutdown`](crate::system::shutdown) run them on their calling thread while they wait, listener calls
 /// included: no other thread needs to call `process_all_pending` meanwhile.
+///
+/// # Examples
+///
+/// The listener runs on the thread of the application, when it asks:
+///
+/// ```
+/// use std::sync::Arc;
+/// use std::sync::atomic::{AtomicUsize, Ordering};
+///
+/// use dxfeed_graal::event::Quote;
+/// use dxfeed_graal::{DXEndpoint, ManualExecutor, Role};
+///
+/// let executor = ManualExecutor::new()?;
+/// let endpoint = DXEndpoint::new_builder().with_role(Role::LocalHub).with_executor(&executor).build()?;
+/// let subscription = endpoint.get_feed().create_subscription::<Quote>()?;
+/// let received = Arc::new(AtomicUsize::new(0));
+/// let counter = Arc::clone(&received);
+/// subscription.add_event_listener(move |quotes| {
+///     counter.fetch_add(quotes.count(), Ordering::Relaxed);
+/// })?;
+/// subscription.add_symbols(["AAPL"])?;
+/// endpoint.get_publisher().publish_events(&[Quote::new("AAPL").into()])?;
+/// assert_eq!(received.load(Ordering::Relaxed), 0);
+///
+/// executor.process_all_pending()?;
+/// assert_eq!(received.load(Ordering::Relaxed), 1);
+/// # Ok::<(), dxfeed_graal::Error>(())
+/// ```
 #[derive(Clone)]
 pub struct ManualExecutor {
     executor: Executor,

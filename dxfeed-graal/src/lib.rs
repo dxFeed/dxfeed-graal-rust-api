@@ -92,7 +92,10 @@
 //! - Whole transactions and snapshots: [`IndexedTxModel`](model::IndexedTxModel),
 //!   [`TimeSeriesTxModel`](model::TimeSeriesTxModel), [`IndexedEventTxModel`](model::IndexedEventTxModel); live
 //!   lists: [`IndexedEventModel`](model::IndexedEventModel), [`TimeSeriesEventModel`](model::TimeSeriesEventModel).
-//! - Publish events: [`DXPublisher`]; poll events without listeners: [`event_queue`].
+//! - Publish events: [`DXPublisher::publish_events`]; poll events without listeners: [`event_queue`].
+//! - Choose the threads of the listeners: [`Executor`], [`ManualExecutor`].
+//! - Read instrument profiles: [`ipf`]; handle errors by their kind: [`Error`].
+//! - Receive and publish many events: the [Performance](#performance) section.
 //!
 //! # Threads
 //!
@@ -177,6 +180,55 @@
 //! whole book after a change. A model stream never splits an item: when its consumer lags, a snapshot drops the
 //! buffered transactions of its source and a book replaces the buffered book, and otherwise the buffer grows. It ends
 //! as an event stream does.
+//!
+//! # Performance
+//!
+//! The SDK handles events as Java objects, so every event is converted on its way in and out. The numbers below show
+//! what that costs. They are the medians of five rounds, in two runs, of a release build with
+//! [`TimeAndSale`](event::TimeAndSale) events of up to 1000 symbols on a [`Role::LocalHub`] endpoint, without a
+//! network, on a laptop in ordinary use (Intel Core i7-1165G7, Windows 11, December 2026). Single rounds differed by a
+//! factor of two or more, so take the numbers as a guide and measure your own load; the `NetTest` tool of the
+//! repository measures it over a connection.
+//!
+//! **Publish in batches.** A call of [`publish_events`](DXPublisher::publish_events) has a fixed cost besides the cost
+//! of its events:
+//!
+//! | Events per call | Published by one thread, million events per second |
+//! |---|---|
+//! | 1 | 0.6 - 0.7 |
+//! | 10 | 1.3 - 1.6 |
+//! | 100 | 1.7 - 1.9 |
+//! | 1000 | 1.6 |
+//! | 10 000 | 1.1 - 1.4 |
+//!
+//! Nothing was subscribed there. Over a loopback connection to a Java consumer, batches of 10, 100 and 1000 trades went
+//! at 0.49, 0.74 and 0.83 million events per second (single runs, November 2026). So collect from 100 to 1000 events
+//! when they arrive fast enough, and do not hold back an event to fill a batch when its delay matters more. The Java
+//! API publishes faster, as its events cross no border: 3.5 million trades per second from one thread with nothing
+//! subscribed, against 1.2 million of this crate in the same measurement.
+//!
+//! **Read events in place, copy what you keep.** A listener gets views of the memory of the SDK, such as
+//! [`QuoteRef`](event::QuoteRef) or [`EventRef`]. Reading the symbol and two numbers of an event took about 20 ns, a
+//! copy with `to_owned()` 110 - 125 ns. The whole way from the publisher to the listener took about 1000 ns per event,
+//! so copies are seldom what limits an application; filter before copying when the listener keeps only a few events.
+//! The event queues and the streams give owned events, so they copy every one.
+//!
+//! **A listener or an event queue** is a choice of threads, not of speed: both delivered about 1 million events per
+//! second, and an event alone arrived after 30 - 85 µs, with no difference between the two beyond the spread of the
+//! rounds. A [queue](event_queue) suits an application that handles events on a thread of its own; between the polls
+//! the SDK conflates the quotes and the other lasting events. A listener that takes long holds a thread of the executor
+//! of its endpoint: hand the work over, or give the endpoint an [`Executor`] with more threads, so that its other
+//! listeners go on.
+//!
+//! **Receive less.** With [`set_aggregation_period`](DXFeedSubscription::set_aggregation_period) the SDK gathers the
+//! events for a period before it calls the listeners, and conflates the quotes and the other lasting events meanwhile.
+//!
+//! **Large IPF files** are read a few times faster as [handles](ipf::InstrumentProfileHandle), which copy no profile.
+//!
+//! **The variant of the SDK.** The default library is built with GraalVM Community Edition at `-O3`. The variants
+//! `oracle` and `oracle-g1`, built with Oracle GraalVM, have another compiler and, for the second one, the G1 garbage
+//! collector. There are no measurements of them with this crate yet. To compare them on your load, select one with the
+//! environment variable `DXFEED_GRAAL_SDK_VARIANT` of the build. The README of the repository describes them.
 //!
 //! # Errors
 //!

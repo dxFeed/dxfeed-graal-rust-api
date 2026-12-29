@@ -48,6 +48,46 @@ impl DXPublisher {
     /// refuses the events. Java refuses an [`OrderBase`](crate::event::OrderBase) and an order with a negative index,
     /// with `SNAPSHOT_END` or `SNAPSHOT_SNIP` and a non-zero index, with an undefined side unless it is empty, or with
     /// a market maker over 8 characters; of a market maker of 5 to 8 characters it keeps the last 4.
+    ///
+    /// One call with many events is faster than many calls: see [Performance](crate#performance).
+    ///
+    /// # Examples
+    ///
+    /// Two quotes in one call. The endpoint is a local hub, whose own feed receives them; one with
+    /// [`Role::Publisher`], connected to an address such as `:7700`, sends them to its subscribers:
+    ///
+    /// ```
+    /// use std::sync::mpsc;
+    /// use std::time::Duration;
+    ///
+    /// use dxfeed_graal::event::Quote;
+    /// use dxfeed_graal::{DXEndpoint, Role};
+    ///
+    /// let endpoint = DXEndpoint::create_with_role(Role::LocalHub)?;
+    /// let subscription = endpoint.get_feed().create_subscription::<Quote>()?;
+    /// let (sender, receiver) = mpsc::channel();
+    /// subscription.add_event_listener(move |quotes| {
+    ///     for quote in quotes {
+    ///         sender.send(quote.to_owned()).ok();
+    ///     }
+    /// })?;
+    /// subscription.add_symbols(["AAPL", "IBM"])?;
+    ///
+    /// let mut apple = Quote::new("AAPL");
+    /// apple.bid_price = 187.5;
+    /// apple.ask_price = 187.6;
+    /// let mut ibm = Quote::new("IBM");
+    /// ibm.bid_price = 214.1;
+    /// ibm.ask_price = 214.3;
+    /// endpoint.get_publisher().publish_events(&[apple.into(), ibm.into()])?;
+    ///
+    /// for _ in 0..2 {
+    ///     let quote = receiver.recv_timeout(Duration::from_secs(10)).expect("a quote");
+    ///     println!("{}: {} / {}", quote.symbol, quote.bid_price, quote.ask_price);
+    /// }
+    /// endpoint.close_and_await_termination()?;
+    /// # Ok::<(), dxfeed_graal::Error>(())
+    /// ```
     #[doc(alias = "publishEvents")]
     pub fn publish_events(&self, events: &[Event]) -> Result<()> {
         let p = self.state.publisher.as_ptr();
