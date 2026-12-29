@@ -8,6 +8,47 @@ use std::sync::Arc;
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// An error of an SDK call.
+///
+/// # Examples
+///
+/// Match the kinds that the application handles in a way of its own and pass on the rest. The enum is
+/// `#[non_exhaustive]`, so a match needs a wildcard arm:
+///
+/// ```
+/// use std::time::Duration;
+///
+/// use dxfeed_graal::event::Quote;
+/// use dxfeed_graal::{DXEndpoint, Error, Result, Role};
+///
+/// /// The last quote of a symbol, or `None` if it does not come in time.
+/// fn last_quote(endpoint: &DXEndpoint, symbol: &str, timeout: Duration) -> Result<Option<Quote>> {
+///     match endpoint.get_feed().get_last_event_promise::<Quote>(symbol)?.wait(timeout) {
+///         Ok(quote) => Ok(Some(quote)),
+///         Err(Error::Timeout) => Ok(None),
+///         Err(error) => Err(error),
+///     }
+/// }
+///
+/// let endpoint = DXEndpoint::create_with_role(Role::LocalHub)?;
+/// // Nobody publishes quotes to this local hub.
+/// assert!(last_quote(&endpoint, "AAPL", Duration::from_millis(100))?.is_none());
+/// # Ok::<(), Error>(())
+/// ```
+///
+/// A Java exception has its class, message and stack trace, and prints as its class and message:
+///
+/// ```
+/// use dxfeed_graal::{DXEndpoint, Error};
+///
+/// let endpoint = DXEndpoint::create()?;
+/// match endpoint.connect("not-a-scheme://[") {
+///     Ok(_) => println!("connecting"),
+///     Err(Error::Java(e)) => println!("{} says: {}", e.get_class_name(), e.get_message()),
+///     Err(Error::InvalidArgument(what)) => println!("not passed to the SDK: {what}"),
+///     Err(error) => return Err(error),
+/// }
+/// # Ok::<(), Error>(())
+/// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum Error {

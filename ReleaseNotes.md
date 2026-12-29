@@ -3,6 +3,13 @@
 * **\[MDAPI-848]\[RUST]** **Removed:** the module `tape` (cargo feature `experimental`), whose names are deprecated
   since 2.0.0. See the steps below.
 * **\[MDAPI-848]\[RUST]** CI: the RustSec advisories are checked weekly on main, not only when the code changes.
+* **\[MDAPI-849]\[RUST]** Documentation:
+    * The section Performance of the crate documentation: the batch size of publishing, borrowed events against copies, a
+      listener against an event queue, with measurements.
+    * Examples of `DXPublisher::publish_events`, `Error`, `Executor`, `ManualExecutor` and the module `ipf`.
+    * README.md is shorter: the samples are listed in `samples/README.md` and the supported features in
+      `docs/FEATURES.md`; the Async section leads to the crate documentation.
+    * The links and the logo of README.md work on crates.io and docs.rs too.
 
 ### For integrators
 
