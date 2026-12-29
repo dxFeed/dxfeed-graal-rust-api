@@ -92,8 +92,10 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
 
+  # GitHub matches the required checks of main by name, whatever the workflow, so no job here may have the name of a job
+  # of build.yml: on a pull request it would pass for the tests of its platform.
   package:
-    name: ${{ matrix.name }}
+    name: package ${{ matrix.name }}
     needs: notes
     strategy:
       fail-fast: false

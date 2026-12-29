@@ -107,6 +107,7 @@ jobs:
             cargo package --locked --list -p "$crate" | grep -qx LICENSE || { echo "$crate: no LICENSE in the package" >&2; exit 1; }
           done
 
+  # The names are required checks of main, matched by name only: no job of another workflow may have one of them.
   build:
     name: ${{ matrix.name }}
     strategy:
