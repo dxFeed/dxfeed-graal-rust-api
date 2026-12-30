@@ -29,7 +29,7 @@ mod retry;
 #[path = "build/unpack.rs"]
 mod unpack;
 
-const SDK_VERSION: &str = "3.21.1";
+const SDK_VERSION: &str = "3.21.2";
 const LIB_NAME: &str = "DxFeedGraalNativeSdk";
 const SDK_DIR_VAR: &str = "DXFEED_GRAAL_SDK_DIR";
 /// The variant of the SDK archive to download; unset or empty means `ce`.
@@ -43,7 +43,7 @@ const SHA256_OVERRIDE_VAR: &str = "DXFEED_GRAAL_SDK_SHA256";
 
 /// SHA-256 of every `*.h` at the SDK root (see `headers_digest`). The committed bindings were generated from these
 /// headers, so an SDK with other headers must not be linked.
-const HEADERS_SHA256: &str = "1f77f87ef57b42695ad23ae814c910d71f9be5c9f042a087ace295df888e77eb";
+const HEADERS_SHA256: &str = "ea6addab0c447e9913a41711a29852a9530777e979ac85ca08a6bba8f9869f52";
 
 /// Supported targets: (`target_os`, `target_arch`, `target_env`, Rust target, archive platform).
 const PLATFORMS: &[(&str, &str, &str, &str, &str)] = &[
@@ -60,62 +60,62 @@ const ARCHIVES: &[(&str, Variant, &str)] = &[
     (
         "amd64-windows",
         Variant::Ce,
-        "96628a881db60ed800b6c7bd34c55b7f90604d6ddf407d48a9f73f2f69b919c9",
+        "ef6d0b27f8913a28c85684111972b0bd5598e16a5cb9c5848368b52d8bba0170",
     ),
     (
         "amd64-linux",
         Variant::Ce,
-        "5f9c184e96d81f357af09ef7d4d25a8409fe109b4dc5ef3a8ca9454c66f453d8",
+        "b2bceb4a2e22040e85978810fe86269d2bd113f6b1b6f8b99886876deed4e898",
     ),
     (
         "aarch64-linux",
         Variant::Ce,
-        "07e74a60ceb8707c36a4c5348b01125ce85f4ac6bdd2e259ba15f8e1649979e9",
+        "5d94e480e6a3556731a3785148210377e7c85ff25022ed5e5f0d2bf61ef68460",
     ),
     (
         "x86_64-osx",
         Variant::Ce,
-        "d1040dc38dcd51375a2613c3b8640355a9dc0d64dbe7ba16579ad9721cd2ed0f",
+        "69ee4767bfd1b2aa746f3099c64d908300c6801d3dc6e6fcdd73a2227b4375f2",
     ),
     (
         "aarch64-osx",
         Variant::Ce,
-        "686e7bf868038c3abddda40ba5293e53baccabc3a424253d8a9ddcf7ea6968e5",
+        "03273d0fbc579eb95e8888c84f05e7a9c76084e540e9e52ff6b23a62d51eb0c1",
     ),
     (
         "amd64-windows",
         Variant::Oracle,
-        "d5e9b21386ebe8200abf8675a8c1d9096f9d7950d07ff7b8a1581f47e7ebfc55",
+        "50d296aabe0e443355ddeb2d108805013afc4fcbb43d93bbd5d6e36b1804bcc1",
     ),
     (
         "amd64-linux",
         Variant::Oracle,
-        "6a72a2d01f1d423b7795c02d8c45bbc9fbb2dbc8259c8931ad22cbdcde91c647",
+        "6b3ea1b1bc76ec79a771e5d38b5ad56be68ca831020c0f5e2492aeb8f9b6628d",
     ),
     (
         "aarch64-linux",
         Variant::Oracle,
-        "616d24265437827b20cb498fbeac579af25bd045a445a13bed49b415f7be1b4b",
+        "f52feb04c24e1bfac50ab722ceab43856b7eac18af0a4bc0e1daa39b6c727ca4",
     ),
     (
         "aarch64-osx",
         Variant::Oracle,
-        "bbe525b9ef9e9f3ac4894394b8a94d04270668d0df267f6bafc35587dce23464",
+        "f366711528f7aae84a796ed45fcde0bfe8a8c7ecfe3d46253a5919e2ace79718",
     ),
     (
         "amd64-linux",
         Variant::OracleG1,
-        "3918a2f3df9124989966a702a1212d309df7606c32600bc81f7f6cbf882cdf33",
+        "a7a65e2aeeac10b6f09adbcb1c2386c2a63aae46114aa7c336a2dee8a19f1ccb",
     ),
     (
         "aarch64-linux",
         Variant::OracleG1,
-        "be3fda1117f847e14e92aaf562abdfe0a6f383b770850fa15cd0152c1e7e1b13",
+        "85d802d1653cf294b914e425c6b234959b44fb541219b8fc9c18bd9bfd5b30d8",
     ),
     (
         "aarch64-osx",
         Variant::OracleG1,
-        "43d843097a094528fede9d5aad639da7c84f764b85fb02c2c2fd834a3b0288a3",
+        "49eea94d0c708d1b7f1f7e585dbf24e6f1d89f7e55bda033bcbee408024ab704",
     ),
 ];
 

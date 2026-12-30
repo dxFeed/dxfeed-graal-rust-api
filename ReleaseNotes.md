@@ -1,5 +1,11 @@
 ## v2.1.0
 
+* **\[MDAPI-857]\[RUST]** Moved to dxFeed Graal Native SDK 3.21.2, `dxfeed-graal-sys` 2.0.1:
+    * **Fixed:** dropping the `RequestFuture` of `InstrumentProfileReader::read_from_file*_async` over plain HTTP could
+      close the connection of another request to the same server, which then failed with `Socket closed`. Such reads
+      and the async history requests close their connections at the end, and other requests do not reuse them.
+    * **Fixed:** such a request closes its connection at once after an HTTP error, a cancel during the sending does not
+      let it be sent again, and a cancelled read of a local file does not leave the file open.
 * **\[MDAPI-848]\[RUST]** **Removed:** the module `tape` (cargo feature `experimental`), whose names are deprecated
   since 2.0.0. See the steps below.
 * **\[MDAPI-848]\[RUST]** CI: the RustSec advisories are checked weekly on main, not only when the code changes.

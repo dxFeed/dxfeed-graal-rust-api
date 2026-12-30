@@ -285,6 +285,36 @@ fn a_dropped_async_read_closes_its_connection() {
     server.closed.recv_timeout(Duration::from_secs(20)).unwrap();
 }
 
+/// Another request would take a connection that stays open after the read, and the cancel of the read could then close
+/// the connection of that request.
+#[test]
+fn an_async_read_closes_its_connection_to_a_server_that_keeps_it() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://127.0.0.1:{}/profiles.ipf", server.local_addr().unwrap().port());
+    let serve = thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        let body = std::fs::read(data("profiles.ipf")).unwrap();
+        // Without the header "Connection", so the client decides whether the connection stays open.
+        let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(&body).unwrap();
+        // Java closes an idle connection that it keeps after 5 seconds.
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        stream.read(&mut byte)
+    });
+    let reader = InstrumentProfileReader::new().unwrap();
+    assert_eq!(block_on(reader.read_from_file_async(&address)).unwrap(), expected());
+    let end = serve.join().unwrap();
+    assert!(matches!(end, Ok(0)), "the connection is open: {end:?}");
+}
+
 #[test]
 fn an_async_read_has_its_timeouts() {
     let server = SilentServer::new(1);
