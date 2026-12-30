@@ -13,7 +13,8 @@ use crate::isolate::call;
 /// It reads the source when it is created and again on an [`update`](Self::update). The calls that read it block the
 /// calling thread and cannot be cancelled: QD waits up to 30 seconds for a connect and 60 seconds for each read, or
 /// as long as the system properties `com.devexperts.io.URLInputStream.connectTimeout` and
-/// `com.devexperts.io.URLInputStream.readTimeout` say at the start of the isolate.
+/// `com.devexperts.io.URLInputStream.readTimeout` say. Set the properties before the first read of an address in the
+/// process: a later change has no effect.
 ///
 /// # Dynamic filters
 ///

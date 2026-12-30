@@ -31,7 +31,8 @@ use crate::system;
 /// dropping the future cancels the read, and [`with_async_timeouts`](Self::with_async_timeouts) sets its timeouts. The
 /// blocking reads cannot be cancelled and have the timeouts of QD: 30 seconds for a connect and 60 seconds for each
 /// read, or the values of the system properties `com.devexperts.io.URLInputStream.connectTimeout` and
-/// `com.devexperts.io.URLInputStream.readTimeout` in milliseconds at the start of the isolate.
+/// `com.devexperts.io.URLInputStream.readTimeout` in milliseconds. Set the properties before the first such read of the
+/// process: a later change has no effect on the blocking reads.
 ///
 /// As in Java, a reader keeps the last modification time and the completeness of its last blocking read: reads on
 /// several threads at once report those of either, so give each thread a reader of its own. An async read reports
