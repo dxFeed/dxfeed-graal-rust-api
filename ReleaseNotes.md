@@ -1,3 +1,23 @@
+## v3.0.0
+
+* **\[MDAPI-861]\[RUST]** Moved to dxFeed Graal Native SDK 4.0.0 (QDS 3.360), `dxfeed-graal-sys` 3.0.0:
+    * **Removed:** macOS x64 (the target `x86_64-apple-darwin`): the SDK has no library for Intel Macs any more, and the
+      build stops with the list of the supported targets. The last version for them is 2.1.0.
+    * **Removed** from `dxfeed-graal-sys`: the types `dxfg_v4_tape_writer_t`, `dxfg_v4_tape_record_t` and
+      `dxfg_v4_tape_value_t`, the constants `DXFG_V4_TAPE_ERROR_*` and `DXFG_V4_TAPE_RECORD_DISCARDED`. The functions
+      that the SDK removed have not been bound since they were deprecated.
+    * New in `dxfeed-graal-sys`: `dxfg_v4_Schedule_verifySchedule` and `dxfg_v4_Schedule_verifyDefaults`, experimental
+      in the SDK. `dxfeed-graal` does not wrap them, `system::feature::SCHEDULE_VERIFICATION` names their feature.
+    * `system::ADVANCED_REVISION` is 2, since the SDK removed experimental functions.
+    * README.md names macOS 14 as the oldest version, the minimum of the SDK; it said 11 before.
+
+### For integrators
+
+* Migration from 2.1:
+    * The API of `dxfeed-graal` has no other changes: raise the version. On Intel Macs stay on 2.1.0.
+    * With `dxfeed-graal-sys` used directly, replace the names `dxfg_v4_tape_*` and `DXFG_V4_TAPE_*` with those of
+      `dxfg_v4_qtp_*` and `DXFG_V4_QTP_*`.
+
 ## v2.1.0
 
 * **\[MDAPI-857]\[RUST]** Moved to dxFeed Graal Native SDK 3.21.2, `dxfeed-graal-sys` 2.0.1:

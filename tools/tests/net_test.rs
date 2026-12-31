@@ -459,8 +459,8 @@ fn end_to_end(time_and_sale: bool, flags: &[&str]) -> (Outcome, Collected) {
         "-Ddxscheme.nanoTime=true",
     ];
     args.extend_from_slice(flags);
-    // The feed is subscribed before the tool starts: on the macOS x86-64 runner of CI the first endpoint of a process
-    // takes about 5 s to create, as long as the tool runs.
+    // The feed is subscribed before the tool starts: on a slow runner of CI the first endpoint of a process may take
+    // about 5 s to create, as long as the tool runs.
     let collected = Arc::new(Mutex::new(Collected::default()));
     let feed = DXEndpoint::create_with_role(Role::Feed).unwrap();
     let sink = Arc::clone(&collected);

@@ -113,8 +113,6 @@ jobs:
             image: windows-2022
           - name: osx-aarch64
             image: macos-15
-          - name: osx-x64
-            image: macos-15-intel
     runs-on: ${{ matrix.image }}
     # Empty for Windows and macOS: the job runs on the runner.
     container: ${{ matrix.container }}
@@ -179,8 +177,8 @@ jobs:
         working-directory: artifacts
         run: |
           count="$(ls *.zip *.tar.gz | wc -l)"
-          if [ "$count" -ne 10 ]; then
-            echo "expected 10 archives, found $count" >&2
+          if [ "$count" -ne 8 ]; then
+            echo "expected 8 archives, found $count" >&2
             exit 1
           fi
           sha256sum *.zip *.tar.gz > SHA256SUMS

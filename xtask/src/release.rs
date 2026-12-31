@@ -687,7 +687,6 @@ mod tests {
             ("x86_64", "linux"),
             ("aarch64", "linux"),
             ("x86_64", "windows"),
-            ("x86_64", "macos"),
             ("aarch64", "macos"),
         ]
         .iter()
@@ -699,7 +698,6 @@ mod tests {
                 "dxFeedGraalRustApi-v0.1.0-x86_64-linux-Tools",
                 "dxFeedGraalRustApi-v0.1.0-aarch64-linux-Tools",
                 "dxFeedGraalRustApi-v0.1.0-x86_64-windows-Tools",
-                "dxFeedGraalRustApi-v0.1.0-x86_64-osx-Tools",
                 "dxFeedGraalRustApi-v0.1.0-aarch64-osx-Tools",
             ]
         );

@@ -1,6 +1,6 @@
 [package]
 name = "dxfeed-graal-sys"
-version = "2.0.1+sdk.3.21.2"
+version = "3.0.0+sdk.4.0.0"
 description = "Raw FFI bindings to the dxFeed Graal Native SDK C API (dxfg_v4_)"
 links = "DxFeedGraalNativeSdk"
 build = "build.rs"
@@ -36,7 +36,6 @@ targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
     "x86_64-pc-windows-msvc",
-    "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
 

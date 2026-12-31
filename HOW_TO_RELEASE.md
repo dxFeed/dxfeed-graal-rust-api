@@ -6,10 +6,10 @@ the section `## vX.Y.Z`. The tag starts the release workflow (`.github/workflows
 1. It checks the tag against the version and prints the notes section; a mismatch or a missing section fails the
    workflow before anything is built.
 2. On Linux x64 and arm64 (Oracle Linux 8 containers, so the executables need glibc 2.28 or newer), Windows x64 and
-   macOS arm64 and x64, it builds `Tools` and the samples in release, packs the Tools and Samples archives, unpacks them
-   and runs `Tools` and a sample from the unpacked folders.
+   macOS arm64, it builds `Tools` and the samples in release, packs the Tools and Samples archives, unpacks them and
+   runs `Tools` and a sample from the unpacked folders.
 3. It attests the build provenance of each archive, then publishes the GitHub release: the text is the notes section,
-   the assets are the ten archives and `SHA256SUMS`.
+   the assets are the eight archives and `SHA256SUMS`.
    `gh attestation verify <archive> --repo dxFeed/dxfeed-graal-rust-api` checks an archive (SECURITY.md).
 4. It publishes the crates `dxfeed-graal-sys`, `dxfeed-graal-build` and `dxfeed-graal` on crates.io (see
    [Crates](#crates)). Pushing the tag is the decision to publish: nothing waits for an approval.
@@ -168,7 +168,7 @@ cargo publish --workspace --locked
 If that stops halfway, or `dxfeed-graal-sys` keeps a version that is already there, publish the crates that are not on
 crates.io yet one by one, in the same order:
 `cargo publish --locked -p <crate>`. Then check the pages of the crates on crates.io and their documentation on
-docs.rs, which builds without the SDK (`DOCS_RS`) for the five supported targets (`[package.metadata.docs.rs]`).
+docs.rs, which builds without the SDK (`DOCS_RS`) for the four supported targets (`[package.metadata.docs.rs]`).
 
 A published version cannot be changed or removed, only yanked (`cargo yank --version X.Y.Z <crate>`), and crates.io
 treats versions that differ only in the build metadata as one version: a new SDK needs a new version of
