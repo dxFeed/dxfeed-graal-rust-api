@@ -168,7 +168,7 @@ Add the crate from [crates.io](https://crates.io/crates/dxfeed-graal):
 
 ```toml
 [dependencies]
-dxfeed-graal = "2"
+dxfeed-graal = "3"
 ```
 
 The API is documented on [docs.rs](https://docs.rs/dxfeed-graal). `dxfeed-graal-build` deploys the SDK library next to
@@ -193,7 +193,7 @@ The build script of `dxfeed-graal-sys` gets SDK 4.0.0 in one of these ways:
 - `DXFEED_GRAAL_SDK_SHA256` replaces the pinned SHA-256 of the archive, with a build warning. It is meant only for
   testing the digest check.
 - To build without the HTTP, TLS and archive crates of the download, turn the default features off:
-  `dxfeed-graal = { version = "2", default-features = false }`. Such a build needs `DXFEED_GRAAL_SDK_DIR` and fails
+  `dxfeed-graal = { version = "3", default-features = false }`. Such a build needs `DXFEED_GRAAL_SDK_DIR` and fails
   without it.
 - `DXFEED_GRAAL_SDK_VARIANT` selects the variant of the archive (see [SDK Variants](#sdk-variants)).
 
@@ -851,7 +851,7 @@ The list of the samples with their descriptions is in [samples/README.md].
 
 `dxfeed-graal` and `dxfeed-graal-build` follow [Semantic Versioning](https://semver.org) since 1.0.0: a patch release
 fixes bugs, a minor release adds to the API and may move to a newer SDK, and only a major release breaks code that
-builds against the public API.
+builds against the public API or drops a supported platform.
 
 - The event types, `InstrumentProfile`, `Symbol`, `PollResult` and the enums that mirror Java enums are
   `#[non_exhaustive]`: a minor release may add fields and variants as the SDK and the Java API grow. Make an event with
@@ -874,8 +874,8 @@ builds against the public API.
 ## Current State
 
 The API covers the dxFeed Java API 3.360 wherever the SDK exports it. Deprecated Java members are left out, among them
-`PriceLevelService.getCandles` and `PriceLevelCandle`. `Schedule.verifySchedule` and `Schedule.verifyDefaults`, which are
-experimental in Java and in the SDK, have no wrapper yet: only `dxfeed-graal-sys` has them.
+`PriceLevelService.getCandles` and `PriceLevelCandle`. `Schedule.verifySchedule` and `Schedule.verifyDefaults`, which
+are experimental in Java and in the SDK, have no wrapper yet: only `dxfeed-graal-sys` has them.
 The few items that the SDK still marks experimental are behind the cargo feature `experimental` (see
 [Other Features][docs/FEATURES.md#other-features]) and outside the promise of [Stability](#stability).
 

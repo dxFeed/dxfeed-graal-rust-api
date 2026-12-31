@@ -10,11 +10,13 @@
       in the SDK. `dxfeed-graal` does not wrap them, `system::feature::SCHEDULE_VERIFICATION` names their feature.
     * `system::ADVANCED_REVISION` is 2, since the SDK removed experimental functions.
     * README.md names macOS 14 as the oldest version, the minimum of the SDK; it said 11 before.
+* **\[MDAPI-865]\[RUST]** The versioning rules say that a release which drops a supported platform is a major one.
 
 ### For integrators
 
 * Migration from 2.1:
-    * The API of `dxfeed-graal` has no other changes: raise the version. On Intel Macs stay on 2.1.0.
+    * Depend on `dxfeed-graal = "3"`, and on `dxfeed-graal-build = "3"` if you use it. Their API has no other changes.
+      On Intel Macs stay on 2.1.0.
     * With `dxfeed-graal-sys` used directly, replace the names `dxfg_v4_tape_*` and `DXFG_V4_TAPE_*` with those of
       `dxfg_v4_qtp_*` and `DXFG_V4_QTP_*`.
 

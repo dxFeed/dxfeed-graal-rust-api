@@ -24,7 +24,7 @@ The version follows the Stability section of the README; from 1.0.0 on:
 
 - **major** for a change that breaks code building against the public API outside the feature `experimental`:
   a removed or renamed item, a changed signature, a new required trait bound, a lost `Send` or `Sync`, a field or
-  variant added to a type that is not `#[non_exhaustive]`;
+  variant added to a type that is not `#[non_exhaustive]`; and for a supported platform that goes;
 - **minor** for new API, new fields and variants of `#[non_exhaustive]` types, any change behind `experimental`, a
   move to a newer SDK, and a higher minimum supported Rust version (say so in the notes);
 - **patch** for fixes that change no API.
