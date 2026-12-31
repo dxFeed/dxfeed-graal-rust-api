@@ -281,7 +281,7 @@ fn wrong_isolate_arguments_fail_every_call() {
     } else {
         run_child(scenario).1
     };
-    // GraalVM prints why it rejects the option on every platform, also on macOS x86-64.
+    // GraalVM prints why it rejects the option on every platform.
     assert!(stderr.contains("64q"), "{stderr}");
 }
 

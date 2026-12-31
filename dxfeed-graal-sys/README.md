@@ -1,7 +1,7 @@
 # dxfeed-graal-sys
 
 Raw FFI bindings to the C API (`dxfg_v4_` functions) of the
-[dxFeed Graal Native SDK](https://github.com/dxFeed/dxfeed-graal-native-sdk) 3.21.2. Use the safe API of the
+[dxFeed Graal Native SDK](https://github.com/dxFeed/dxfeed-graal-native-sdk) 4.0.0. Use the safe API of the
 [`dxfeed-graal`](https://crates.io/crates/dxfeed-graal) crate instead, unless you need the raw functions.
 
 The bindings are generated and committed, so the build needs neither libclang nor the SDK headers. The build script
@@ -19,9 +19,8 @@ Oracle GraalVM with `-O3`; Windows x64, Linux x64 and arm64, macOS arm64) or `or
 collector; Linux x64 and arm64, macOS arm64). `SDK_VARIANT` tells which one the crate links. See
 [SDK Variants](https://github.com/dxFeed/dxfeed-graal-rust-api#sdk-variants) for their limits.
 
-Supported targets: `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`,
-`x86_64-apple-darwin` and `aarch64-apple-darwin`. See the
-[repository](https://github.com/dxFeed/dxfeed-graal-rust-api) for the requirements of each platform.
+Supported targets: `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` and
+`aarch64-apple-darwin`. See the [repository](https://github.com/dxFeed/dxfeed-graal-rust-api) for the requirements of each platform.
 
 The crate version is that of the Rust API; the build metadata (`+sdk.<version>`) names the SDK.
 

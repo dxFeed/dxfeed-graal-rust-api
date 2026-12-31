@@ -146,6 +146,9 @@ pub mod feature {
     pub const IPF_READ_PROMISE: &str = "ipf_read_promise";
     /// The filter of the symbols of an instrument profile source: [`IpfSymbolFilter`](crate::ipf::IpfSymbolFilter).
     pub const IPF_SYMBOL_FILTER: &str = "ipf_symbol_filter";
+    /// The check of schedule definitions and defaults without their use. It is experimental in the SDK and has no
+    /// wrapper in this crate.
+    pub const SCHEDULE_VERIFICATION: &str = "schedule_verification";
 }
 
 /// The keys of [`get_build_info`] (the `DXFG_V4_BUILD_INFO_` macros).

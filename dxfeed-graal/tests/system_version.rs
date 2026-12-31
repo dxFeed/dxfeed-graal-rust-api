@@ -31,6 +31,7 @@ fn every_feature_of_the_headers_is_supported() {
         system::feature::ORCS_REQUEST_TIMEOUTS,
         system::feature::IPF_READ_PROMISE,
         system::feature::IPF_SYMBOL_FILTER,
+        system::feature::SCHEDULE_VERIFICATION,
     ] {
         assert!(system::is_feature_supported(name).unwrap(), "{name}");
     }
@@ -102,6 +103,10 @@ fn the_feature_names_are_those_of_the_headers() {
     assert_eq!(
         system::feature::IPF_SYMBOL_FILTER,
         name(dxfeed_graal_sys::DXFG_V4_FEATURE_IPF_SYMBOL_FILTER)
+    );
+    assert_eq!(
+        system::feature::SCHEDULE_VERIFICATION,
+        name(dxfeed_graal_sys::DXFG_V4_FEATURE_SCHEDULE_VERIFICATION)
     );
     assert_eq!(
         system::build_info::QD_VERSION,

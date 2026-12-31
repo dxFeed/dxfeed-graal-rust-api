@@ -46,7 +46,7 @@ cargo run -p xtask -- check-experimental
 CI (`.github/workflows/build.yml`) runs the same checks on a pull request and a push to main: on Linux, fmt, rustdoc
 (also without the SDK, as on docs.rs), `check-experimental`, `check-api` with the SDK that rustdoc unpacked, and the
 packages of the published crates (`cargo package`, see [HOW_TO_RELEASE.md](HOW_TO_RELEASE.md#crates)); on Linux x64 and
-arm64, Windows x64 and macOS arm64 and x64, clippy and the tests in debug and release, each with and without
+arm64, Windows x64 and macOS arm64, clippy and the tests in debug and release, each with and without
 `--all-features`, then `check-deploy`, then `dxfeed-graal` without its default feature `download` (no HTTP, TLS or
 archive crate, while the default build has them; a failure without `DXFEED_GRAAL_SDK_DIR`; the tests of
 `dxfeed-graal-sys` with it), and on Linux x64 that a `DXFEED_GRAAL_SDK_SHA256` that does not match fails the build and

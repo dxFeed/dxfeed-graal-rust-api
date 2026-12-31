@@ -13,8 +13,8 @@ and [dxFeed Java API](https://docs.dxfeed.com/dxfeed/api/overview-summary.html) 
 [![Release](https://img.shields.io/github/v/release/dxFeed/dxfeed-graal-rust-api?include_prereleases)](https://github.com/dxFeed/dxfeed-graal-rust-api/releases)
 [![Crates.io](https://img.shields.io/crates/v/dxfeed-graal)](https://crates.io/crates/dxfeed-graal)
 [![docs.rs](https://img.shields.io/docsrs/dxfeed-graal)](https://docs.rs/dxfeed-graal)
-![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v3.21.2-yellow)
-![Platform](https://img.shields.io/badge/platform-win--x64%20%7C%20linux--x64%20%7C%20linux--aarch64%20%7C%20osx--x64%20%7C%20osx--aarch64-lightgrey)
+![Graal Native SDK](https://img.shields.io/badge/Graal%20Native%20SDK-v4.0.0-yellow)
+![Platform](https://img.shields.io/badge/platform-win--x64%20%7C%20linux--x64%20%7C%20linux--aarch64%20%7C%20osx--aarch64-lightgrey)
 ![Rust](https://img.shields.io/badge/Rust-1.88%2B-blueviolet)
 [![License](https://img.shields.io/badge/license-MPL--2.0-orange)][LICENSE]
 
@@ -108,7 +108,7 @@ Find useful information in our self-service dxFeed Knowledge Base or Rust API do
 ### Rust
 
 Rust 1.88 or newer, with one of the 64-bit targets `x86_64-pc-windows-msvc`, `x86_64-unknown-linux-gnu`,
-`aarch64-unknown-linux-gnu`, `x86_64-apple-darwin` and `aarch64-apple-darwin`.
+`aarch64-unknown-linux-gnu` and `aarch64-apple-darwin`.
 
 ### Windows
 
@@ -156,10 +156,9 @@ The SDK library needs `libpthread.so.0` and `libz.so.1`.
 
 | OS             | Version | Architectures |
 |----------------|---------|---------------|
-| [macOS] | 10.15+  | x64           |
-| [macOS] | 11+     | Arm64         |
+| [macOS] | 14+     | Arm64         |
 
-macOS x64 is deprecated: the next minor version of the SDK, 3.22.0, no longer has it.
+macOS x64 is not supported: the last version of the crates for Intel Macs is 2.1.0.
 
 [macOS]: https://support.apple.com/macos
 
@@ -177,10 +176,10 @@ the executables of an application (see [Running and Deployment](#running-and-dep
 
 ### Getting the SDK
 
-The build script of `dxfeed-graal-sys` gets SDK 3.21.2 in one of these ways:
+The build script of `dxfeed-graal-sys` gets SDK 4.0.0 in one of these ways:
 
 - `DXFEED_GRAAL_SDK_DIR` names an unpacked SDK archive (`graal-native-sdk-<version>-<platform>.zip` from the
-  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v3.21.2)). Use it for offline builds. Its
+  [release](https://github.com/dxFeed/dxfeed-graal-native-sdk/releases/tag/v4.0.0)). Use it for offline builds. Its
   headers are checked (see below); its library is used as it is.
 - Otherwise the default feature `download` fetches that archive from GitHub over HTTPS and checks its pinned SHA-256.
   The download honours the `ALL_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment variables and the
@@ -231,8 +230,8 @@ $env:DXFEED_GRAAL_SDK_VARIANT = "oracle"
 cargo build --release
 ```
 
-- The library of the regular archive is about 94 MB, except on macOS x64 (66 MB). The `compact` archive of the release
-  is the same build at `-O2`, slower and about 55 MB: unpack it and name it in `DXFEED_GRAAL_SDK_DIR`.
+- The library of the regular archive is about 94 MB. The `compact` archive of the release is the same build at `-O2`,
+  slower and about 55 MB: unpack it and name it in `DXFEED_GRAAL_SDK_DIR`.
 - Each archive is checked against its pinned SHA-256. An unknown value, or a variant without an archive for the
   target, fails the build. A change of the variable makes the build script run again.
 - `DXFEED_GRAAL_SDK_DIR` gives the SDK itself, of any variant: a known variant is ignored then, with a warning; an
@@ -875,8 +874,8 @@ builds against the public API.
 ## Current State
 
 The API covers the dxFeed Java API 3.360 wherever the SDK exports it. Deprecated Java members are left out, among them
-`PriceLevelService.getCandles` and `PriceLevelCandle`; `Schedule.verifySchedule` and `Schedule.verifyDefaults` wait for
-SDK exports.
+`PriceLevelService.getCandles` and `PriceLevelCandle`. `Schedule.verifySchedule` and `Schedule.verifyDefaults`, which are
+experimental in Java and in the SDK, have no wrapper yet: only `dxfeed-graal-sys` has them.
 The few items that the SDK still marks experimental are behind the cargo feature `experimental` (see
 [Other Features][docs/FEATURES.md#other-features]) and outside the promise of [Stability](#stability).
 

@@ -122,12 +122,8 @@ jobs:
             image: windows-2022
           - name: osx-aarch64
             image: macos-15
-          - name: osx-x64
-            image: macos-15-intel
-            # The slowest runner: the whole job takes about an hour there.
-            timeout: 90
     runs-on: ${{ matrix.image }}
-    timeout-minutes: ${{ matrix.timeout || 60 }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
